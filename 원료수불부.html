@@ -82,7 +82,7 @@ tr:hover td{background:var(--bg);}
 <script defer src="mes-responsive.js"></script>
 </head>
 <body>
-<div class="mes-version" style="position:fixed;top:4px;right:6px;z-index:9999;pointer-events:none;background:rgba(0,0,0,0.35);color:#fff;font-size:10px;padding:2px 7px;border-radius:8px;">v1.8 · 2026.12.01</div>
+<div class="mes-version" style="position:fixed;top:4px;right:6px;z-index:9999;pointer-events:none;background:rgba(0,0,0,0.35);color:#fff;font-size:10px;padding:2px 7px;border-radius:8px;">v1.9 · 2026.12.01</div>
 <div class="topbar">
   <button class="topbar-back" onclick="location.href='통합관리.html'">← 통합관리</button>
   <div class="topbar-title">📒 원료수불부</div>
@@ -1517,7 +1517,8 @@ function scAdd(){
   }else{
    scRows.push({date,name:ing.name,code:ing.code,lot,qty,exp,mfg,dateType:exp?'exp':'mfg',type:'init',sourceType:'physical-count'});
   }
-  scRenderRows();['scLot','scQty','scExpiry','scMfg'].forEach(id=>document.getElementById(id).value='');
+  scRenderRows();['scIngredient','scLot','scQty','scExpiry','scMfg'].forEach(id=>document.getElementById(id).value='');
+  document.getElementById('scIngredient').focus();
  }catch(e){alert(e.message);}
 }
 function scRenderRows(){
