@@ -82,7 +82,7 @@ tr:hover td{background:var(--bg);}
 <script defer src="mes-responsive.js"></script>
 </head>
 <body>
-<div class="mes-version" style="position:fixed;top:4px;right:6px;z-index:9999;pointer-events:none;background:rgba(0,0,0,0.35);color:#fff;font-size:10px;padding:2px 7px;border-radius:8px;">v1.6 · 2026.12.01</div>
+<div class="mes-version" style="position:fixed;top:4px;right:6px;z-index:9999;pointer-events:none;background:rgba(0,0,0,0.35);color:#fff;font-size:10px;padding:2px 7px;border-radius:8px;">v1.7 · 2026.12.01</div>
 <div class="topbar">
   <button class="topbar-back" onclick="location.href='통합관리.html'">← 통합관리</button>
   <div class="topbar-title">📒 원료수불부</div>
@@ -105,6 +105,7 @@ tr:hover td{background:var(--bg);}
     <button class="btn btn-primary" onclick="scOpenStock()">기초재고 등록</button>
     <button class="btn btn-outline" onclick="printLedger()">🖨️ 출력</button>
     <button class="btn btn-outline" onclick="printFullLedgerPDF()">📄 전체기간 PDF</button>
+    <button class="btn btn-success" onclick="downloadLedgerExcel()">엑셀 다운로드</button>
     <div id="scStatus" role="status" style="width:100%;font-size:12px;color:var(--text2)">전체 초기화 → 기초재고 등록 순서로 진행하세요. 원료코드 목록은 유지됩니다.</div>
 
   </div>
@@ -994,6 +995,90 @@ async function restoreLedger(){
     renderLedger();
     alert('✅ 복원 완료! ('+backupCount+'건)');
   }catch(e){ alert('복원 실패: '+e.message); }
+}
+
+// ===== 조회 화면 엑셀 다운로드 (외부 라이브러리 없이 XLSX 생성) =====
+function ledgerExcelData(date,query,storage,ingredients,records){
+ const q=String(query||'').trim().toLowerCase();
+ const selected=ingredients.filter(i=>(!q||String(i.name||'').toLowerCase().includes(q)||String(i.code||'').toLowerCase().includes(q))&&(!storage||String(i.storage||'').includes(storage)));
+ const summary=[],detail=[];
+ const clean=v=>String(v||'').replace(/\s+/g,' ').trim();
+ const number=v=>Math.round((v+Number.EPSILON)*1000)/1000;
+ selected.forEach(ing=>{
+  // 현재 화면과 동일한 원료명 매칭·전일재고 계산으로 조회값을 유지한다.
+  const lots=new Map();let prev=0,plus=0,minus=0;
+  records.filter(r=>r.name===ing.name).forEach(r=>{
+   const qty=Number(r.qty)||0,kind=r.type;
+   const out=['out','dispose','return'].includes(kind);
+   if(kind!=='init'&&kind!=='in'&&!out)return;
+   if(kind!=='init'&&r.date>date)return;
+   const p=kind==='init'?qty:r.date<date?(kind==='in'?qty:-qty):0;
+   const add=kind==='in'&&r.date===date?qty:0;
+   const sub=out&&r.date===date?qty:0;
+   prev+=p;plus+=add;minus+=sub;
+   const key=r.lot||'LOT 미지정';
+   if(!lots.has(key))lots.set(key,{lot:key,prev:0,plus:0,minus:0,exp:'',mfg:''});
+   const l=lots.get(key);l.prev+=p;l.plus+=add;l.minus+=sub;
+   const isMfg=r.dateType==='mfg'||String(r.lot||'').endsWith('*')||(!r.exp&&!!r.mfg);
+   if(isMfg){if(!l.mfg)l.mfg=r.mfg||r.exp||'';}
+   else{if(!l.exp)l.exp=r.exp||'';if(!l.mfg)l.mfg=r.mfg||'';}
+  });
+  summary.push([ing.code||'',clean(ing.name),clean(ing.origin),clean(ing.storage),ing.unit||'kg',number(prev),number(plus),number(minus),number(prev+plus-minus)]);
+  [...lots.values()].sort((a,b)=>a.lot.localeCompare(b.lot)).forEach(l=>detail.push([ing.code||'',clean(ing.name),l.lot,ledgerExcelDate(l.exp),ledgerExcelDate(l.mfg),ing.unit||'kg',number(l.prev),number(l.plus),number(l.minus),number(l.prev+l.plus-l.minus)]));
+ });
+ return {summary,detail};
+}
+function ledgerExcelDate(value){const date=scDate(value);return date?{date}:String(value||'');}
+function ledgerXlsx(sheets){
+ const enc=new TextEncoder();
+ const xml=v=>String(v??'').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g,'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+ const col=n=>{let s='';for(n++;n;n=Math.floor((n-1)/26))s=String.fromCharCode(65+(n-1)%26)+s;return s;};
+ const ns='http://schemas.openxmlformats.org/spreadsheetml/2006/main';
+ const rel='http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+ const files=[];
+ const add=(name,text)=>files.push({name:enc.encode(name),data:enc.encode('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'+text)});
+ add('[Content_Types].xml','<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>'+sheets.map((s,i)=>'<Override PartName="/xl/worksheets/sheet'+(i+1)+'.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>').join('')+'</Types>');
+ add('_rels/.rels','<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="'+rel+'/officeDocument" Target="xl/workbook.xml"/></Relationships>');
+ add('xl/workbook.xml','<workbook xmlns="'+ns+'" xmlns:r="'+rel+'"><bookViews><workbookView activeTab="0"/></bookViews><sheets>'+sheets.map((s,i)=>'<sheet name="'+xml(s.name)+'" sheetId="'+(i+1)+'" r:id="rId'+(i+1)+'"/>').join('')+'</sheets><calcPr calcId="191029" fullCalcOnLoad="1"/></workbook>');
+ add('xl/_rels/workbook.xml.rels','<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'+sheets.map((s,i)=>'<Relationship Id="rId'+(i+1)+'" Type="'+rel+'/worksheet" Target="worksheets/sheet'+(i+1)+'.xml"/>').join('')+'<Relationship Id="rStyles" Type="'+rel+'/styles" Target="styles.xml"/></Relationships>');
+ add('xl/styles.xml','<styleSheet xmlns="'+ns+'"><numFmts count="2"><numFmt numFmtId="164" formatCode="#,##0.000;[Red]-#,##0.000"/><numFmt numFmtId="165" formatCode="yyyy.mm.dd"/></numFmts><fonts count="3"><font><sz val="10"/><name val="맑은 고딕"/></font><font><b/><sz val="10"/><name val="맑은 고딕"/></font><font><b/><sz val="14"/><name val="맑은 고딕"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FFE8EDF2"/><bgColor indexed="64"/></patternFill></fill></fills><borders count="1"><border/></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="5"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"><alignment vertical="center" wrapText="1"/></xf><xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"><alignment vertical="center"/></xf><xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFill="1" applyFont="1"><alignment vertical="center" wrapText="1"/></xf><xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0" applyFont="1"/><xf numFmtId="165" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"><alignment vertical="center"/></xf></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>');
+ sheets.forEach((sheet,index)=>{
+  const data=[[],[sheet.title],[sheet.subtitle],[],sheet.headers,...sheet.rows],last=col(sheet.headers.length-1);
+  if(data.length>1048576)throw Error('엑셀의 최대 행 수를 초과했습니다. 검색 범위를 줄여주세요.');
+  const rows=data.map((row,ri)=>'<row r="'+(ri+1)+'" ht="'+(ri===1?24:ri===4?28:32)+'" customHeight="1">'+row.map((v,ci)=>{
+   const ref=col(ci)+(ri+1);let style=ri===1?3:ri===4?2:0;
+   if(typeof v==='number'){if(!Number.isFinite(v))throw Error('숫자 자료를 확인해주세요.');return '<c r="'+ref+'" s="1"><v>'+v+'</v></c>';}
+   if(v&&typeof v==='object'&&v.date){const serial=(Date.parse(v.date+'T00:00:00Z')-Date.UTC(1899,11,30))/86400000;return '<c r="'+ref+'" s="4"><v>'+serial+'</v></c>';}
+   return '<c r="'+ref+'" s="'+style+'" t="inlineStr"><is><t xml:space="preserve">'+xml(v)+'</t></is></c>';
+  }).join('')+'</row>').join('');
+  add('xl/worksheets/sheet'+(index+1)+'.xml','<worksheet xmlns="'+ns+'"><dimension ref="A1:'+last+data.length+'"/><sheetViews><sheetView workbookViewId="0"><pane ySplit="5" topLeftCell="A6" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><sheetFormatPr defaultRowHeight="15"/><cols>'+sheet.widths.map((w,i)=>'<col min="'+(i+1)+'" max="'+(i+1)+'" width="'+w+'" customWidth="1"/>').join('')+'</cols><sheetData>'+rows+'</sheetData><autoFilter ref="A5:'+last+Math.max(5,data.length)+'"/><mergeCells count="2"><mergeCell ref="A2:'+last+'2"/><mergeCell ref="A3:'+last+'3"/></mergeCells><pageMargins left="0.25" right="0.25" top="0.4" bottom="0.4" header="0.2" footer="0.2"/><pageSetup paperSize="9" orientation="landscape"/></worksheet>');
+ });
+ // ZIP STORE 형식: XLSX 표준 패키지, UTF-8 파일명과 CRC 검증 지원.
+ const crc=data=>{let c=0xffffffff;for(const b of data){c^=b;for(let k=0;k<8;k++)c=(c>>>1)^((c&1)?0xedb88320:0);}return (c^0xffffffff)>>>0;};
+ const chunks=[],central=[];let offset=0,centralSize=0;
+ for(const file of files){
+  const sum=crc(file.data),header=new Uint8Array(30),h=new DataView(header.buffer);
+  h.setUint32(0,0x04034b50,true);h.setUint16(4,20,true);h.setUint16(6,0x0800,true);h.setUint16(12,33,true);h.setUint32(14,sum,true);h.setUint32(18,file.data.length,true);h.setUint32(22,file.data.length,true);h.setUint16(26,file.name.length,true);
+  chunks.push(header,file.name,file.data);
+  const entry=new Uint8Array(46),e=new DataView(entry.buffer);e.setUint32(0,0x02014b50,true);e.setUint16(4,20,true);e.setUint16(6,20,true);e.setUint16(8,0x0800,true);e.setUint16(14,33,true);e.setUint32(16,sum,true);e.setUint32(20,file.data.length,true);e.setUint32(24,file.data.length,true);e.setUint16(28,file.name.length,true);e.setUint32(42,offset,true);
+  central.push(entry,file.name);centralSize+=46+file.name.length;offset+=30+file.name.length+file.data.length;
+ }
+ const end=new Uint8Array(22),e=new DataView(end.buffer);e.setUint32(0,0x06054b50,true);e.setUint16(8,files.length,true);e.setUint16(10,files.length,true);e.setUint32(12,centralSize,true);e.setUint32(16,offset,true);
+ return new Blob([...chunks,...central,end],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
+}
+function downloadLedgerExcel(){
+ try{
+  const date=getLedgerDateISO(),query=document.getElementById('ledgerSearch').value,storage=document.getElementById('ledgerFilter').value;
+  if(!scDate(date))throw Error('조회 날짜를 확인해주세요.');
+  const data=ledgerExcelData(date,query,storage,INGREDIENT_DB,ledgerRecords);
+  if(!data.summary.length)throw Error('조회 조건에 해당하는 원료가 없습니다.');
+  const subtitle='조회일: '+date+' | 검색: '+(query||'전체')+' | 보관: '+(storage||'전체')+' | 현재 불러온 수불자료 기준';
+  const blob=ledgerXlsx([
+   {name:'원료별 재고',title:'원료수불부 재고 요약',subtitle,headers:['코드','품목명','원산지','보관기준','단위','전일재고','입고','출고','마감재고'],rows:data.summary,widths:[12,30,20,44,10,16,16,16,16]},
+   {name:'LOT별 재고',title:'원료 LOT별 재고 및 소비기한',subtitle,headers:['코드','품목명','LOT','소비기한','제조일자','단위','전일재고','입고','출고','마감재고'],rows:data.detail,widths:[12,30,32,16,16,10,16,16,16,16]}
+  ]);
+  const url=URL.createObjectURL(blob),link=document.createElement('a');link.href=url;link.download='원료수불부_'+date+'.xlsx';document.body.appendChild(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);
+ }catch(error){console.error(error);alert('엑셀 다운로드 실패: '+error.message);}
 }
 
 function printLedger(){
