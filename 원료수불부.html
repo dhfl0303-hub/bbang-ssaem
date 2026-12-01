@@ -82,7 +82,7 @@ tr:hover td{background:var(--bg);}
 <script defer src="mes-responsive.js"></script>
 </head>
 <body>
-<div class="mes-version" style="position:fixed;top:4px;right:6px;z-index:9999;pointer-events:none;background:rgba(0,0,0,0.35);color:#fff;font-size:10px;padding:2px 7px;border-radius:8px;">v1.7 · 2026.12.01</div>
+<div class="mes-version" style="position:fixed;top:4px;right:6px;z-index:9999;pointer-events:none;background:rgba(0,0,0,0.35);color:#fff;font-size:10px;padding:2px 7px;border-radius:8px;">v1.8 · 2026.12.01</div>
 <div class="topbar">
   <button class="topbar-back" onclick="location.href='통합관리.html'">← 통합관리</button>
   <div class="topbar-title">📒 원료수불부</div>
@@ -145,7 +145,15 @@ tr:hover td{background:var(--bg);}
  <div><label class="form-label">원료코드 · 원료명 검색</label><input class="form-input" id="scIngredient" list="scIngredients" autocomplete="off" oninput="scUpdateLot()" onchange="scUpdateLot()"><datalist id="scIngredients"></datalist></div>
  <div><label class="form-label">LOT 번호</label><input class="form-input" id="scLot" readonly placeholder="원료와 날짜를 입력하면 자동 생성"></div>
 
- <div><label class="form-label">실제 재고량 (kg)</label><input class="form-input" id="scQty" type="number" min="0.001" step="0.001"></div>
+ <div><label class="form-label" for="scQty">실제 재고량 (kg)</label><div style="display:flex;gap:8px"><input class="form-input" id="scQty" type="number" min="0.001" step="0.001"><button class="btn btn-outline" type="button" onclick="scOpenCalc()" aria-controls="scCalcPanel" style="white-space:nowrap">계산기</button></div></div>
+ <div id="scCalcPanel" hidden style="grid-column:1/-1;padding:12px;background:var(--primary-light);border-radius:8px">
+  <label class="form-label" for="scCalcExpr">재고량 계산 · 키보드 입력</label>
+  <input class="form-input" id="scCalcExpr" type="text" autocomplete="off" spellcheck="false" placeholder="10*3+0.5" oninput="scPreviewCalc()" onkeydown="scCalcKey(event)">
+  <div style="font-size:12px;margin:8px 0">+, -, *, /, 괄호 사용 · Enter: 재고량에 적용 · Esc: 닫기 · 소수점 3자리 반올림</div>
+  <div id="scCalcResult" role="status" aria-live="polite" style="margin-bottom:8px;font-weight:700"></div>
+  <button class="btn btn-primary" type="button" onclick="scApplyCalc()">재고량에 적용</button>
+  <button class="btn btn-outline" type="button" onclick="scCloseCalc()">닫기</button>
+ </div>
  <div><label class="form-label">소비기한</label><input class="form-input" id="scExpiry" type="text" inputmode="numeric" maxlength="10" placeholder="YYMMDD" autocomplete="off" onfocus="scDateFocus(this)" oninput="scDateInput(this)" onblur="scDateBlur(this)"></div>
  <div><label class="form-label">제조일자 (소비기한이 없는 원료)</label><input class="form-input" id="scMfg" type="text" inputmode="numeric" maxlength="10" placeholder="YYMMDD" autocomplete="off" onfocus="scDateFocus(this)" oninput="scDateInput(this)" onblur="scDateBlur(this)"></div>
  </div>
@@ -1439,8 +1447,54 @@ async function scOpenStock(){
   document.getElementById('scIngredients').replaceChildren();
   INGREDIENT_DB.forEach(ing=>{const o=document.createElement('option');o.value=ing.code+' - '+ing.name.replace(/\s+/g,' ');document.getElementById('scIngredients').appendChild(o);});
   ['scIngredient','scLot','scQty','scExpiry','scMfg'].forEach(id=>document.getElementById(id).value='');
+  document.getElementById('scCalcPanel').hidden=true;
   scRenderRows();document.getElementById('scStockModal').classList.add('open');
  }catch(e){alert(e.message);}finally{scLock(false);}
+}
+function scEvalCalc(expression){
+ const text=String(expression||'').replace(/×/g,'*').replace(/÷/g,'/').trim();
+ if(!text)throw Error('계산식을 입력해주세요.');
+ if(text.length>200||!/^[0-9.()+\-*/\s]+$/.test(text))throw Error('숫자와 사칙연산, 괄호만 입력해주세요.');
+ let pos=0;
+ const space=()=>{while(/\s/.test(text[pos]||'')&&pos<text.length)pos++;};
+ const atom=()=>{
+  space();let sign=1;
+  while(text[pos]==='+'||text[pos]==='-'){if(text[pos++]==='-')sign=-sign;space();}
+  let value;
+  if(text[pos]==='('){pos++;value=sum();space();if(text[pos++]!==')')throw Error('괄호를 확인해주세요.');}
+  else{const m=text.slice(pos).match(/^(?:\d+(?:\.\d*)?|\.\d+)/);if(!m)throw Error('계산식을 끝까지 입력해주세요.');pos+=m[0].length;value=Number(m[0]);}
+  return sign*value;
+ };
+ const product=()=>{let value=atom();space();while(text[pos]==='*'||text[pos]==='/'){const op=text[pos++],right=atom();if(op==='/'&&right===0)throw Error('0으로 나눌 수 없습니다.');value=op==='*'?value*right:value/right;space();}return value;};
+ const sum=()=>{let value=product();space();while(text[pos]==='+'||text[pos]==='-'){const op=text[pos++],right=product();value=op==='+'?value+right:value-right;space();}return value;};
+ const result=sum();space();if(pos!==text.length)throw Error('연산기호와 소수점을 확인해주세요.');
+ if(!Number.isFinite(result)||Math.abs(result)>Number.MAX_SAFE_INTEGER/1000)throw Error('계산 결과가 너무 큽니다.');
+ return Math.round((result+Number.EPSILON)*1000)/1000;
+}
+function scOpenCalc(){
+ if(scBusy)return;
+ document.getElementById('scCalcPanel').hidden=false;
+ const input=document.getElementById('scCalcExpr');input.value=document.getElementById('scQty').value||'';
+ scPreviewCalc();input.focus();input.select();
+}
+function scPreviewCalc(){
+ const output=document.getElementById('scCalcResult');
+ try{output.textContent='= '+scEvalCalc(document.getElementById('scCalcExpr').value).toLocaleString('ko-KR',{maximumFractionDigits:3})+' kg';output.style.color='var(--primary)';}
+ catch(e){output.textContent=e.message;output.style.color='var(--danger)';}
+}
+function scCloseCalc(){document.getElementById('scCalcPanel').hidden=true;document.getElementById('scQty').focus();}
+function scApplyCalc(){
+ if(scBusy)return;
+ try{
+  const qty=scEvalCalc(document.getElementById('scCalcExpr').value);
+  if(qty<=0)throw Error('실제 재고량은 0보다 커야 합니다.');
+  document.getElementById('scQty').value=String(qty);scCloseCalc();
+ }catch(e){document.getElementById('scCalcResult').textContent=e.message;document.getElementById('scCalcResult').style.color='var(--danger)';}
+}
+function scCalcKey(event){
+ if(event.isComposing)return;
+ if(event.key==='Enter'){event.preventDefault();scApplyCalc();}
+ else if(event.key==='Escape'){event.preventDefault();scCloseCalc();}
 }
 function scAdd(){
  if(scBusy)return;
