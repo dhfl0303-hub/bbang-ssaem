@@ -82,7 +82,7 @@ tr:hover td{background:var(--bg);}
 <script defer src="mes-responsive.js"></script>
 </head>
 <body>
-<div class="mes-version" style="position:fixed;top:4px;right:6px;z-index:9999;pointer-events:none;background:rgba(0,0,0,0.35);color:#fff;font-size:10px;padding:2px 7px;border-radius:8px;">v1.4 · 2026.12.01</div>
+<div class="mes-version" style="position:fixed;top:4px;right:6px;z-index:9999;pointer-events:none;background:rgba(0,0,0,0.35);color:#fff;font-size:10px;padding:2px 7px;border-radius:8px;">v1.5 · 2026.12.01</div>
 <div class="topbar">
   <button class="topbar-back" onclick="location.href='통합관리.html'">← 통합관리</button>
   <div class="topbar-title">📒 원료수불부</div>
@@ -1370,8 +1370,12 @@ function scAdd(){
   if(!lot||!lot.startsWith(ing.code+'-'))throw Error('해당 원료코드로 시작하는 실제 LOT 번호를 입력해주세요.');
   if(!Number.isFinite(qty)||qty<=0||Math.abs(qty*1000-Math.round(qty*1000))>0.00001)throw Error('재고량은 0보다 큰 숫자로 소수점 3자리까지 입력해주세요.');
   if(!exp&&!mfg)throw Error('소비기한 또는 제조일자를 입력해주세요.');
-  if(scRows.some(r=>r.code===ing.code&&r.lot===lot))throw Error('이미 목록에 있는 LOT입니다. 해당 행을 제거한 후 다시 입력해주세요.');
-  scRows.push({date,name:ing.name,code:ing.code,lot,qty,exp,mfg,dateType:exp?'exp':'mfg',type:'init',sourceType:'physical-count'});
+  const existing=scRows.find(r=>r.code===ing.code&&r.lot===lot);
+  if(existing){
+   existing.qty=(Math.round(Number(existing.qty)*1000)+Math.round(qty*1000))/1000;
+  }else{
+   scRows.push({date,name:ing.name,code:ing.code,lot,qty,exp,mfg,dateType:exp?'exp':'mfg',type:'init',sourceType:'physical-count'});
+  }
   scRenderRows();['scLot','scQty','scExpiry','scMfg'].forEach(id=>document.getElementById(id).value='');
  }catch(e){alert(e.message);}
 }
