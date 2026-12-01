@@ -82,7 +82,7 @@ tr:hover td{background:var(--bg);}
 <script defer src="mes-responsive.js"></script>
 </head>
 <body>
-<div class="mes-version" style="position:fixed;top:4px;right:6px;z-index:9999;pointer-events:none;background:rgba(0,0,0,0.35);color:#fff;font-size:10px;padding:2px 7px;border-radius:8px;">v1.1 · 2026.09.22 10:51</div>
+<div class="mes-version" style="position:fixed;top:4px;right:6px;z-index:9999;pointer-events:none;background:rgba(0,0,0,0.35);color:#fff;font-size:10px;padding:2px 7px;border-radius:8px;">v1.2 · 2026.12.01</div>
 <div class="topbar">
   <button class="topbar-back" onclick="location.href='통합관리.html'">← 통합관리</button>
   <div class="topbar-title">📒 원료수불부</div>
@@ -101,17 +101,9 @@ tr:hover td{background:var(--bg);}
       <option value="냉장">냉장</option>
       <option value="냉동">냉동</option>
     </select>
-    <button class="btn btn-primary btn-sm" onclick="renderLedger()">조회</button>
-    <button class="btn btn-outline btn-sm" onclick="printLedger()">🖨️ 출력</button>
-    <button class="btn btn-sm" style="background:#7c3aed;color:#fff;border:1px solid #6d28d9" onclick="printFullLedgerPDF()">📄 전체기간 PDF</button>
-    <button class="btn btn-sm btn-primary" onclick="openNewIngModal()">+ 신규 원료 등록</button>
-    <button class="btn btn-sm" style="background:var(--warning-light);color:var(--warning);border:1px solid #f0c080" onclick="openInitStock()">📋 전일재고 등록</button>
-    <button class="btn btn-sm" style="background:var(--danger-light);color:var(--danger);border:1px solid #f5a0a0;" onclick="openDeleteCode()">🗑️ 코드 삭제</button>
-    <button class="btn btn-sm" style="background:#1a1a3d;color:#8888ff;border:1px solid #44f;" onclick="openDeleteByInputLot()">🗑️ 투입LOT 출고삭제</button>
-    <button class="btn btn-sm" style="background:#0f766e;color:#fff;border:1px solid #0d5f59;font-weight:800" onclick="previewStockRollover()">✅ 현재 LOT 재고를 기초재고로 전환</button>
-    <button class="btn btn-sm" style="background:var(--success-light);color:var(--success);border:1px solid #8dc;" onclick="backupLedger()">💾 백업</button>
-    <button class="btn btn-sm" style="background:var(--primary-light);color:var(--primary);border:1px solid #acd;" onclick="restoreLedger()">🔄 복원</button>
-    <button class="btn btn-sm" style="background:#f0e6ff;color:#7c3aed;border:1px solid #c4b5fd;" onclick="findEmptyCodes()">🔍 빈 코드 조회</button>
+    <button class="btn btn-danger" onclick="scOpenReset()">전체 초기화</button>
+    <button class="btn btn-primary" onclick="scOpenStock()">기초재고 등록</button>
+    <div id="scStatus" role="status" style="width:100%;font-size:12px;color:var(--text2)">전체 초기화 → 기초재고 등록 순서로 진행하세요. 원료코드 목록은 유지됩니다.</div>
 
   </div>
   <div class="card">
@@ -130,162 +122,36 @@ tr:hover td{background:var(--bg);}
   </div>
 </div>
 
-<!-- 현재재고 기초재고 일괄전환 모달 -->
-<div class="modal-overlay" id="stockRolloverModal" onclick="closeModalOutside(event,'stockRolloverModal')">
-  <div class="modal" style="width:min(680px,96vw)">
-    <div class="modal-hd"><div class="modal-title">✅ 현재 LOT 재고 일괄전환</div><button class="modal-close" onclick="closeModal('stockRolloverModal')">×</button></div>
-    <div class="modal-bd">
-      <div style="background:#ecfdf5;border:1px solid #6ee7b7;border-radius:10px;padding:12px 14px;margin-bottom:14px;font-size:13px;line-height:1.6"><b>한 줄씩 입력할 필요가 없습니다.</b><br>현재 양수 LOT의 원료코드·LOT·소비기한·잔량을 그대로 새 기초재고로 만듭니다.</div>
-      <div class="form-row"><label class="form-label">기초재고 기준일</label><input class="form-input" id="rolloverDate" type="date" value="2026-08-06"></div>
-      <div id="rolloverSummary" style="margin-top:12px"></div>
-      <div style="margin-top:12px;background:#fff7ed;border:1px solid #fdba74;border-radius:8px;padding:10px 12px;font-size:12px;color:#9a3412">음수·0 재고와 LOT 미지정 재고는 전환하지 않습니다. 실행 전 현재 수불내역은 Firebase에 날짜·시간별 백업으로 자동 저장됩니다.</div>
-      <label style="display:flex;gap:8px;align-items:flex-start;margin-top:14px;font-size:13px;font-weight:700"><input type="checkbox" id="rolloverConfirm" style="margin-top:3px"> 기존 거래내역을 백업하고 위 대상만 새 기초재고로 전환하는 것에 동의합니다.</label>
-    </div>
-    <div class="modal-ft"><button class="btn btn-outline" onclick="closeModal('stockRolloverModal')">취소</button><button class="btn" style="background:#0f766e;color:#fff" onclick="executeStockRollover()">기초재고 전환 실행</button></div>
-  </div>
-</div>
-
-<div class="modal-overlay" id="inModal">
-  <div class="modal">
-    <div class="modal-hd"><div class="modal-title">+ 입고 등록</div><button class="modal-close" onclick="closeModal('inModal')">×</button></div>
-    <div class="modal-bd">
-      <div class="form-row"><label class="form-label">원료</label><div class="autocomplete-wrap"><input class="form-input" id="inIngName" placeholder="원료명 입력/검색" autocomplete="off" oninput="showIngAC('inIngName')" onfocus="showIngAC('inIngName')" onblur="setTimeout(()=>hideIngAC('inIngName'),150)"><div class="autocomplete-list" id="ac-inIngName"></div></div></div>
-      <div class="form-grid">
-        <div class="form-row"><label class="form-label">날짜</label><input class="form-input" id="inDate" type="date"></div>
-        <div class="form-row"><label class="form-label">수량 (kg)</label><input class="form-input" id="inQty" type="number" placeholder="0" step="0.001"></div>
-        <div class="form-row"><label class="form-label">LOT</label><input class="form-input" id="inLot" placeholder="LOT번호"></div>
-        <div class="form-row"><label class="form-label">소비기한</label><input class="form-input" id="inExp" type="date"></div>
-      </div>
-    </div>
-    <div class="modal-ft"><button class="btn btn-outline" onclick="closeModal('inModal')">취소</button><button class="btn btn-primary" onclick="saveIn()">저장</button></div>
-  </div>
-</div>
-
-<div class="modal-overlay" id="outModal">
-  <div class="modal">
-    <div class="modal-hd"><div class="modal-title">- 출고 등록</div><button class="modal-close" onclick="closeModal('outModal')">×</button></div>
-    <div class="modal-bd">
-      <div class="form-row"><label class="form-label">원료</label><div class="autocomplete-wrap"><input class="form-input" id="outIngName" placeholder="원료명 입력/검색" autocomplete="off" oninput="showIngAC('outIngName')" onfocus="showIngAC('outIngName')" onblur="setTimeout(()=>hideIngAC('outIngName'),150)"><div class="autocomplete-list" id="ac-outIngName"></div></div></div>
-      <div class="form-grid">
-        <div class="form-row"><label class="form-label">날짜</label><input class="form-input" id="outDate" type="date"></div>
-        <div class="form-row"><label class="form-label">수량 (kg)</label><input class="form-input" id="outQty" type="number" placeholder="0" step="0.001"></div>
-        <div class="form-row"><label class="form-label">원료 LOT</label><input class="form-input" id="outLot" placeholder="차감할 원료 LOT번호"></div>
-        <div class="form-row"><label class="form-label">배합/투입 LOT</label><input class="form-input" id="outBatchLot" placeholder="연결할 공정 LOT번호"></div>
-        <div class="form-row"><label class="form-label">비고</label><input class="form-input" id="outNote" placeholder="비고"></div>
-      </div>
-    </div>
-    <div class="modal-ft"><button class="btn btn-outline" onclick="closeModal('outModal')">취소</button><button class="btn btn-danger" onclick="saveOut()">출고 저장</button></div>
-  </div>
-</div>
-
-<div class="modal-overlay" id="newIngModal">
-  <div class="modal" style="width:520px">
-    <div class="modal-hd"><div class="modal-title">➕ 신규 원료 등록</div><button class="modal-close" onclick="closeModal('newIngModal')">×</button></div>
-    <div class="modal-bd">
-      <div class="form-grid">
-        <div class="form-row"><label class="form-label">원료코드 (자동)</label><input class="form-input" id="newIngCode" readonly style="background:#f8f9fb;color:var(--primary);font-weight:700"></div>
-        <div class="form-row"><label class="form-label">원료명 <span style="color:var(--danger)">*</span></label><input class="form-input" id="newIngName" placeholder="예: 버터크림"></div>
-        <div class="form-row"><label class="form-label">원산지</label><input class="form-input" id="newIngOrigin" placeholder="예: 국내제조"></div>
-        <div class="form-row"><label class="form-label">단위</label><select class="form-input" id="newIngUnit"><option value="kg">kg</option><option value="g">g</option><option value="L">L</option><option value="EA">EA</option></select></div>
-        <div class="form-row" style="grid-column:1/-1"><label class="form-label">보관기준</label><input class="form-input" id="newIngStorage" placeholder="예: 1~35℃ 실온보관"></div>
-      </div>
-    </div>
-    <div class="modal-ft"><button class="btn btn-outline" onclick="closeModal('newIngModal')">취소</button><button class="btn btn-primary" onclick="saveNewIng()">저장</button></div>
-  </div>
-</div>
-
-<div class="modal-overlay" id="deleteCodeModal">
-  <div class="modal" style="width:400px">
-    <div class="modal-hd"><div class="modal-title">🗑️ 코드 삭제</div><button class="modal-close" onclick="closeModal('deleteCodeModal')">×</button></div>
-    <div class="modal-bd">
-      <div style="background:var(--danger-light);border:1px solid #f5a0a0;border-radius:8px;padding:10px 14px;margin-bottom:16px;font-size:13px;color:var(--danger)">⚠️ 삭제하면 해당 원료 코드와 수불 내역이 모두 삭제됩니다.</div>
-      <div class="form-row"><label class="form-label">원료 선택</label><div class="autocomplete-wrap"><input class="form-input" id="deleteCodeName" placeholder="원료명 입력/검색" autocomplete="off" oninput="showIngAC('deleteCodeName')" onfocus="showIngAC('deleteCodeName')" onblur="setTimeout(()=>hideIngAC('deleteCodeName'),150)"><div class="autocomplete-list" id="ac-deleteCodeName"></div></div></div>
-    </div>
-    <div class="modal-ft"><button class="btn btn-outline" onclick="closeModal('deleteCodeModal')">취소</button><button class="btn btn-danger" onclick="confirmDeleteCode()">삭제</button></div>
-  </div>
-</div>
-
-<div class="modal-overlay" id="editIngModal">
-  <div class="modal" style="width:480px">
-    <div class="modal-hd"><div class="modal-title">✏️ 원료 수정</div><button class="modal-close" onclick="closeModal('editIngModal')">×</button></div>
-    <div class="modal-bd">
-      <input type="hidden" id="editIngCode">
-      <div class="form-row"><label class="form-label">원료명</label><input class="form-input" id="editIngNameDisplay" placeholder="원료명 입력"></div>
-      <div class="form-row"><label class="form-label">원산지</label><input class="form-input" id="editIngOrigin" placeholder="예: 국산"></div>
-      <div class="form-row"><label class="form-label">보관기준</label><input class="form-input" id="editIngStorage" placeholder="예: 1~35℃ 실온보관"></div>
-      <div style="border-top:1px solid var(--border);margin:16px 0;padding-top:16px;">
-        <div style="font-size:12px;font-weight:700;color:var(--text2);margin-bottom:12px;">전일재고 수정</div>
-        <div class="form-grid">
-          <div class="form-row"><label class="form-label">재고량 (kg)</label><input class="form-input" id="editIngQty" type="number" step="0.001" placeholder="0"></div>
-          <div class="form-row"><label class="form-label">소비기한 YYMMDD</label><input class="form-input" id="editIngExp" placeholder="예: 270518" maxlength="6" inputmode="numeric" oninput="fmtInitDate(this)"></div>
-          <div class="form-row"><label class="form-label">제조일자 YYMMDD <span style="color:var(--text3);font-weight:400">(선택)</span></label><input class="form-input" id="editIngMfg" placeholder="예: 260101" maxlength="6" inputmode="numeric" oninput="fmtInitDate(this)"></div>
-        </div>
-      </div>
-    </div>
-    <div class="modal-ft"><button class="btn btn-outline" onclick="closeModal('editIngModal')">취소</button><button class="btn btn-primary" onclick="saveEditIngredient()">저장</button></div>
-  </div>
-</div>
-
-<div class="modal-overlay" id="initStockModal">
-  <div class="modal" style="width:720px">
-    <div class="modal-hd"><div class="modal-title">📋 전일재고 등록</div><button class="modal-close" onclick="closeModal('initStockModal')">×</button></div>
-    <div class="modal-bd">
-      <div style="background:var(--warning-light);border:1px solid #f0c080;border-radius:8px;padding:10px 14px;margin-bottom:16px;font-size:13px;color:var(--warning)">⚠️ 전일 마감재고를 전일재고로 입력하세요.</div>
-      <div class="form-grid" style="margin-bottom:12px">
-        <div class="form-row"><label class="form-label">기준날짜 YYMMDD</label><input class="form-input" id="initDate" placeholder="예: 260528" maxlength="6" inputmode="numeric" oninput="fmtInitDate(this)"></div>
-        <div class="form-row"><label class="form-label">원료 선택</label><div class="autocomplete-wrap"><input class="form-input" id="initIngName" placeholder="원료명 입력/검색" autocomplete="off" lang="ko" style="ime-mode:active;" oninput="showIngAC('initIngName')" onfocus="showIngAC('initIngName')" onblur="setTimeout(()=>hideIngAC('initIngName'),150)"><div class="autocomplete-list" id="ac-initIngName"></div></div></div>
-        <div class="form-row"><label class="form-label">재고량 (kg)</label><input class="form-input" id="initQty" type="number" placeholder="0" step="0.001"></div>
-        <div class="form-row"><label class="form-label">소비기한 YYMMDD</label><input class="form-input" id="initExp" placeholder="예: 270518" maxlength="6" inputmode="numeric" oninput="fmtInitDate(this)"></div>
-        <div class="form-row"><label class="form-label">제조일자 YYMMDD <span style="color:var(--text3);font-weight:400">(선택)</span></label><input class="form-input" id="initMfg" placeholder="예: 260101" maxlength="6" inputmode="numeric" oninput="fmtInitDate(this)"></div>
-      </div>
-      <button class="btn btn-primary btn-sm" style="margin-bottom:16px" onclick="addInitRow()">+ 추가</button>
-      <div class="table-wrap"><table><thead><tr><th>원료명</th><th>코드</th><th>LOT</th><th>재고량(kg)</th><th>소비기한</th><th>제조일자</th><th>기준일</th><th></th></tr></thead><tbody id="initStockTbody"></tbody></table></div>
-    </div>
-    <div class="modal-ft"><button class="btn btn-outline" onclick="closeModal('initStockModal')">취소</button><button class="btn btn-primary" onclick="saveInitStock()">전체 저장</button></div>
-  </div>
-</div>
-
-<div class="modal-overlay" id="deleteByInputLotModal">
-  <div class="modal" style="width:480px">
-    <div class="modal-hd"><div class="modal-title">🗑️ 투입LOT 출고삭제</div><button class="modal-close" onclick="closeModal('deleteByInputLotModal')">×</button></div>
-    <div class="modal-bd">
-      <div class="form-row" style="margin-bottom:12px;">
-        <label class="form-label">투입LOT 번호</label>
-        <div style="display:flex;gap:8px;">
-          <input class="form-input" id="inputLotSearchVal" placeholder="예: 투입-P500-260618-001" style="flex:1;">
-          <button class="btn btn-primary" onclick="searchByInputLot()">조회</button>
-        </div>
-      </div>
-      <div id="inputLotSearchResult" style="margin-top:8px;"></div>
-    </div>
-    <div class="modal-ft">
-      <button class="btn btn-outline" onclick="closeModal('deleteByInputLotModal')">닫기</button>
-      <button class="btn btn-danger" id="confirmDeleteInputLotBtn" style="display:none;" onclick="confirmDeleteByInputLot()">삭제</button>
-    </div>
-  </div>
-</div>
-
-<div class="modal-overlay" id="deleteAllLedgerModal">
-  <div class="modal" style="width:400px">
-    <div class="modal-hd"><div class="modal-title">⚠️ 수불내역 전체삭제</div><button class="modal-close" onclick="closeModal('deleteAllLedgerModal')">×</button></div>
-    <div class="modal-bd">
-      <div style="background:var(--danger-light);border:1px solid #f5a0a0;border-radius:8px;padding:12px 14px;margin-bottom:20px;font-size:13px;color:var(--danger);line-height:1.6">
-        ⚠️ <strong>주의!</strong> 입고·출고·전일재고 내역이 <strong>모두 삭제</strong>됩니다.<br>
-        이 작업은 <strong>되돌릴 수 없습니다.</strong>
-      </div>
-      <div class="form-row">
-        <label class="form-label">비밀번호</label>
-        <input class="form-input" id="deleteAllPw" type="password" placeholder="비밀번호 입력" onkeydown="if(event.key==='Enter')confirmDeleteAllLedger()">
-      </div>
-      <div id="deleteAllPwError" style="color:var(--danger);font-size:12px;margin-top:6px;display:none">❌ 비밀번호가 올바르지 않습니다.</div>
-    </div>
-    <div class="modal-ft">
-      <button class="btn btn-outline" onclick="closeModal('deleteAllLedgerModal')">취소</button>
-      <button class="btn" style="background:#c00;color:#fff;" onclick="confirmDeleteAllLedger()">전체 삭제</button>
-    </div>
-  </div>
-</div>
-
+<div class="modal-overlay" id="scResetModal"><div class="modal">
+ <div class="modal-hd"><div class="modal-title">원료수불부 전체 초기화</div></div>
+ <div class="modal-bd">
+ <p style="line-height:1.8">기존 수불내역과 원료재고를 백업한 뒤 비웁니다.<br>입고검사·배합·투입일지 원본도 비웁니다.<br>원료코드·원료명·배합비·포장일지·품질관리일지는 유지됩니다.</p>
+ <p style="color:var(--danger);margin:12px 0">모든 기기의 다른 MES 창을 닫고 진행하세요. 다른 기기의 오프라인 저장본은 자동 삭제할 수 없습니다. 초기화 후 예전 일지를 다시 동기화하지 마세요.</p>
+ <label class="form-label">새 장부 기준일 (기초재고는 이 날짜 시작 시점의 재고)</label><input class="form-input" id="scResetDate" type="date">
+ <div id="scResetSummary" style="margin:12px 0"></div>
+ <label><input type="checkbox" id="scResetConfirm"> 백업 후 기존 수불내역과 원료재고를 비우는 데 동의합니다.</label>
+ </div>
+ <div class="modal-ft"><button class="btn btn-outline" onclick="scClose('scResetModal')">취소</button><button class="btn btn-danger" id="scResetRun" onclick="scReset()">백업 후 전체 초기화</button></div>
+ </div></div>
+<div class="modal-overlay" id="scStockModal"><div class="modal" style="width:1000px">
+ <div class="modal-hd"><div class="modal-title">기초재고 등록</div></div>
+ <div class="modal-bd">
+ <p style="margin-bottom:12px">재고조사한 실제 수량을 LOT별로 입력하세요. 같은 원료라도 LOT가 다르면 각각 추가합니다. 기존 LOT 번호를 그대로 사용하세요.</p>
+ <div class="form-grid">
+ <div><label class="form-label">새 장부 기준일</label><input class="form-input" id="scBasis" type="date"></div>
+ <div><label class="form-label">원료코드 · 원료명 검색</label><input class="form-input" id="scIngredient" list="scIngredients" autocomplete="off"><datalist id="scIngredients"></datalist></div>
+ <div><label class="form-label">LOT 번호</label><input class="form-input" id="scLot" autocomplete="off"></div>
+ <div><label class="form-label">실제 입고일</label><input class="form-input" id="scReceipt" type="date"></div>
+ <div><label class="form-label">실제 재고량 (kg)</label><input class="form-input" id="scQty" type="number" min="0.001" step="0.001"></div>
+ <div><label class="form-label">소비기한</label><input class="form-input" id="scExpiry" type="date"></div>
+ <div><label class="form-label">제조일자 (소비기한이 없는 원료)</label><input class="form-input" id="scMfg" type="date"></div>
+ </div>
+ <button class="btn btn-outline" style="margin:12px 0" onclick="scAdd()">목록에 추가</button>
+ <div class="table-wrap"><table><thead><tr><th>원료</th><th>LOT</th><th>입고일</th><th>수량(kg)</th><th>소비/제조</th><th></th></tr></thead><tbody id="scRows"></tbody></table></div>
+ <div id="scTotal" style="margin-top:12px"></div>
+ </div>
+ <div class="modal-ft"><button class="btn btn-outline" onclick="scClose('scStockModal')">닫기</button><button class="btn btn-primary" id="scSaveRun" onclick="scSave()">기초재고 저장</button></div>
+ </div></div>
 <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore-compat.js"></script>
 <script src="mes-ledger-storage.js"></script>
@@ -547,9 +413,9 @@ function renderLedger(){
       <td class="tc" style="color:var(--danger);font-weight:${monthOut>0?700:400}">${monthOut>0?'-'+monthOut.toFixed(3):'-'}</td>
       <td class="tc" style="font-weight:700;color:${closing<0?'var(--danger)':closing>0?'var(--primary)':'var(--text3)'}">${closing.toFixed(3)}</td>
       <td style="white-space:nowrap;">
-        <button class="btn btn-sm btn-primary" onclick="event.stopPropagation();openAddLedgerRecord('${safeName}','${ing.code}')">+ 등록</button>
-        <button class="btn btn-sm btn-outline" onclick="event.stopPropagation();openEditIngredient('${ing.code}')">수정</button>
-        <button class="btn btn-sm btn-danger" onclick="event.stopPropagation();deleteLedgerByName('${safeName}')">삭제</button>
+        
+        
+        
       </td>
     </tr>
     <tr class="accordion-detail" id="acc-${ing.code}"><td colspan="10">${accHtml}</td></tr>`;
@@ -726,7 +592,7 @@ function buildAccordionContent(ing,selDate){
                     <td style="font-size:10px;">${r.batchLot||'-'}</td>
                     <td style="font-size:10px;color:${r.type==='dispose'?'var(--danger)':'var(--text2)'}">${r.type==='out'?'출고':r.type==='dispose'?'폐기':'반품'}</td>
                     <td style="text-align:right;font-size:10px;">${(r.qty||0).toFixed(3)}</td>
-                    <td><button onclick="event.stopPropagation();deleteOutRecord(${idx})" style="background:#fff0f0;color:#d63031;border:1px solid #f5a0a0;border-radius:4px;padding:2px 8px;font-size:10px;cursor:pointer;">삭제</button></td>
+                    <td></td>
                   </tr>`;
                 }).join('')}</tbody>
               </table>
@@ -1307,6 +1173,197 @@ async function loadFromFirebase(){
   }catch(e){ console.warn('Firebase 로드 실패', e); }
 }
 
+
+// ===== 간편 원료수불부: 백업 후 초기화 / 기초재고 등록 =====
+let scBusy=false,scRows=[],scOpening=null;
+const scFixed=['ledgerRecords','ledgerRecords_index','incomingRecords','ingStock','disposeLog','ledgerRolloverMeta','materialResetMeta','deletedKeys'];
+const scLocalMatch=k=>/^(batchRecords_|inputRecords_)\d{6}$/.test(k)||['ledgerRecords','incomingRecords','ingStock','currentIngStock'].includes(k);
+const scEsc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function scToday(){return new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Seoul'});}
+function scDate(v){
+ const d=String(v||'').replace(/[.\-\/\s]/g,'');const f=d.length===6?'20'+d:d;
+ if(!/^\d{8}$/.test(f))return '';
+ const date=new Date(f.slice(0,4)+'-'+f.slice(4,6)+'-'+f.slice(6)+'T00:00:00Z');
+ return Number.isFinite(date.getTime())&&date.toISOString().slice(0,10).replace(/-/g,'')===f?date.toISOString().slice(0,10):'';
+}
+function scAllowed(){if(!_hasEditPerm()){alert('원료수불부 수정 권한이 필요합니다.');return false;}return true;}
+function scClose(id){if(!scBusy)closeModal(id);}
+function scLock(on){scBusy=on;document.querySelectorAll('#scResetModal button,#scResetModal input,#scStockModal button,#scStockModal input').forEach(x=>x.disabled=on);}
+function scLocalBackup(){const out={};for(let i=0;i<localStorage.length;i++){const k=localStorage.key(i);if(scLocalMatch(k))out[k]=localStorage.getItem(k);}return out;}
+function scSourceId(rec,ri,row,ii){return row.syncId||((rec.syncId||('INCOMING-LEGACY-'+(rec.id||rec.date||ri)))+'-ROW-'+String(ii+1).padStart(3,'0'));}
+function scArray(data,label){const v=JSON.parse(data?.data||'[]');if(!Array.isArray(v))throw Error(label+' 자료 형식을 확인할 수 없습니다. 중단합니다.');return v;}
+async function scRead(){
+ if(!window._db)throw Error('서버 연결이 필요합니다.');
+ const db=window._db,col=db.collection('appData'),map=new Map();
+ const fixed=await Promise.all(scFixed.map(id=>col.doc(id).get({source:'server'})));
+ fixed.forEach(s=>map.set(s.id,{id:s.id,exists:s.exists,data:s.exists?s.data():null}));
+ for(const prefix of ['ledgerRecords_','batchRecords_','inputRecords_']){
+  const snap=await col.orderBy(firebase.firestore.FieldPath.documentId()).startAt(prefix).endAt(prefix+'\uf8ff').get({source:'server'});
+  snap.docs.filter(s=>/^ledgerRecords_\d{6}_\d+$/.test(s.id)||/^(batchRecords_|inputRecords_)\d{6}$/.test(s.id))
+   .forEach(s=>map.set(s.id,{id:s.id,exists:true,data:s.data()}));
+ }
+ return [...map.values()].sort((a,b)=>a.id.localeCompare(b.id));
+}
+function scData(docs,id){return docs.find(x=>x.id===id)?.data;}
+function scLedger(docs){
+ const idx=scData(docs,'ledgerRecords_index');
+ if(!idx)return scArray(scData(docs,'ledgerRecords'),'수불부');
+ let rows=[];
+ for(const m of idx.months||[])for(let p=1;p<=Math.max(1,Number(idx.parts?.[m]||1));p++){
+  const id='ledgerRecords_'+m+'_'+String(p).padStart(2,'0');
+  if(!scData(docs,id))throw Error('수불부 조각 누락: '+id);
+  rows.push(...scArray(scData(docs,id),id));
+ }
+ if(idx.legacyMigrated!==true){
+  const seen=new Set();rows=scArray(scData(docs,'ledgerRecords'),'구 수불부').concat(rows).filter(r=>{const k=JSON.stringify(r);if(seen.has(k))return false;seen.add(k);return true;});
+ }
+ return rows;
+}
+function scSame(a,b){return JSON.stringify(a)===JSON.stringify(b);}
+async function scBackup(docs,kind){
+ const id='materialBackup_'+Date.now()+'_'+crypto.randomUUID();
+ const text=JSON.stringify({schemaVersion:1,kind,createdAt:new Date().toISOString(),documents:docs,localCache:scLocalBackup()});
+ const chunks=[];for(let i=0;i<text.length;i+=160000)chunks.push(text.slice(i,i+160000));
+ const ref=window._db.collection('appData').doc(id);
+ await ref.set({kind,status:'writing',parts:chunks.length,createdAt:new Date().toISOString()});
+ for(let i=0;i<chunks.length;i++)await ref.collection('parts').doc(String(i).padStart(5,'0')).set({data:chunks[i]});
+ for(let i=0;i<chunks.length;i++){
+  const check=await ref.collection('parts').doc(String(i).padStart(5,'0')).get({source:'server'});
+  if(!check.exists||check.data().data!==chunks[i])throw Error('백업 검증 실패. 초기화하지 않았습니다.');
+ }
+ await ref.update({status:'verified',verifiedAt:new Date().toISOString()});
+ // 서버 백업과 같은 파일을 PC에도 보관할 수 있도록 링크를 제공한다.
+ if(window._scBackupURL)URL.revokeObjectURL(window._scBackupURL);
+ window._scBackupURL=URL.createObjectURL(new Blob([text],{type:'application/json'}));
+ document.getElementById('scStatus').innerHTML='백업 완료: '+scEsc(id)+' · <a download="'+id+'.json" href="'+window._scBackupURL+'">백업 파일 다운로드</a>';
+ return id;
+}
+async function scCommit(expected,writes){
+ if(writes.length>450||expected.length>450)throw Error('자료가 많아 한 번에 안전하게 처리할 수 없습니다. 백업만 유지하며 초기화는 중단합니다.');
+ const fresh=await scRead();if(!scSame(fresh,expected))throw Error('다른 창에서 자료가 변경되었습니다. 다시 불러온 후 진행해주세요.');
+ const db=window._db;
+ await db.runTransaction(async tx=>{
+  const all=new Map(expected.map(x=>[x.id,x]));
+  writes.forEach(w=>{if(!all.has(w.id))all.set(w.id,{id:w.id,exists:false,data:null});});
+  const check=await Promise.all([...all.values()].map(async old=>{
+   const ref=db.collection('appData').doc(old.id),snap=await tx.get(ref);
+   if(snap.exists!==old.exists||!scSame(snap.exists?snap.data():null,old.data))throw Error('서버 자료가 변경되어 저장을 중단했습니다.');
+   return true;
+  }));
+  for(const w of writes)tx.set(db.collection('appData').doc(w.id),w.data);
+ });
+}
+function scResetWrites(docs,date,backup){
+ const now=new Date().toISOString(),writes=[];
+ for(const d of docs){
+  if(d.id==='ledgerRolloverMeta'||d.id==='materialResetMeta')continue;
+  if(d.id==='deletedKeys'){writes.push({id:d.id,data:{data:JSON.stringify(scArray(d.data,'삭제 대기목록').filter(k=>! /^(batchRecords_|inputRecords_)\d{6}$/.test(k))),updatedAt:now}});}
+  else if(d.id==='ledgerRecords_index')writes.push({id:d.id,data:{schemaVersion:2,months:[],parts:{},legacyMigrated:true,updatedAt:now}});
+  else if(d.exists||['ledgerRecords','incomingRecords','ingStock','disposeLog'].includes(d.id))
+   writes.push({id:d.id,data:{data:'[]',updatedAt:now,resetId:backup}});
+ }
+ const incoming=scArray(scData(docs,'incomingRecords'),'입고검사내역');
+ const ignored=new Set(JSON.parse(scData(docs,'ledgerRolloverMeta')?.ignoredIncomingIds||'[]'));
+ incoming.forEach((rec,ri)=>(rec.rows||[]).forEach((row,ii)=>ignored.add(scSourceId(rec,ri,row,ii))));
+ const ignoredJSON=JSON.stringify([...ignored]);
+ if(new Blob([ignoredJSON]).size>700000)throw Error('이전 입고 연결정보가 너무 많습니다. 백업은 유지하고 초기화는 중단합니다.');
+ writes.push({id:'ledgerRolloverMeta',data:{basisDate:date,executedAt:now,ignoredIncomingIds:ignoredJSON,archiveDoc:backup,count:0}});
+ writes.push({id:'materialResetMeta',data:{schemaVersion:1,resetId:backup,basisDate:date,executedAt:now,scope:'material-ledger,incoming,batch,input,ingStock,disposeLog',backupDoc:backup}});
+ return writes;
+}
+async function scOpenReset(){
+ if(scBusy||!scAllowed())return;
+ try{
+  scLock(true);const docs=await scRead();scLedger(docs);
+  window._scResetPreview=docs;
+  const journals=docs.filter(x=>/^(batchRecords_|inputRecords_)\d{6}$/.test(x.id));
+  document.getElementById('scResetSummary').textContent='수불내역 '+scLedger(docs).length+'건 / 입고검사 '+scArray(scData(docs,'incomingRecords'),'입고검사').length+'건 / 배합·투입 일지 '+journals.length+'개 일자 자료를 백업 후 비웁니다.';
+  document.getElementById('scResetDate').value=scToday();
+  document.getElementById('scResetConfirm').checked=false;
+  document.getElementById('scResetModal').classList.add('open');
+ }catch(e){alert(e.message);}finally{scLock(false);}
+}
+async function scReset(){
+ if(scBusy||!scAllowed())return;
+ const date=scDate(document.getElementById('scResetDate').value);
+ if(!date||date>scToday()){alert('오늘 이전 또는 오늘의 올바른 기준일을 입력해주세요.');return;}
+ if(!document.getElementById('scResetConfirm').checked){alert('초기화 대상과 동의란을 확인해주세요.');return;}
+ if(!confirm('입고검사·배합·투입일지 원본과 원료 수불내역·재고를 모두 백업 후 비웁니다.\n원료코드·배합비·포장일지·품질관리일지는 유지합니다.\n다른 기기의 MES 창을 모두 닫았습니까?\n전체 초기화를 실행할까요?'))return;
+ scLock(true);
+ try{
+  const docs=await scRead();if(!scSame(docs,window._scResetPreview))throw Error('자료가 바뀌었습니다. 창을 닫고 전체 초기화를 다시 눌러 확인해주세요.');
+  if(docs.length>450)throw Error('자료가 많아 일괄 초기화를 중단합니다.');
+  const backup=await scBackup(docs,'material-full-reset');
+  const writes=scResetWrites(docs,date,backup);
+  await scCommit(docs,writes);
+  ledgerRecords=[];ingStock=[];window._incomingRecords=[];scRows=[];
+  window._rolloverIgnoredIncomingIds=new Set(JSON.parse(writes.find(x=>x.id==='ledgerRolloverMeta').data.ignoredIncomingIds));
+  const cache=scLocalBackup();Object.keys(cache).forEach(k=>localStorage.removeItem(k));
+  closeModal('scResetModal');renderLedger();
+  alert('백업 후 전체 초기화를 완료했습니다.\n이제 기초재고 등록에서 실제 수량을 입력하세요.\n다른 기기는 예전 일지를 동기화하지 말고 저장자료를 정리한 뒤 사용하세요.\n백업: '+backup);
+ }catch(e){console.error(e);alert('초기화를 완료하지 못했습니다. 서버 상태를 다시 확인해주세요.\n'+e.message);}
+ finally{scLock(false);}
+}
+async function scOpenStock(){
+ if(scBusy||!scAllowed())return;
+ try{
+  scLock(true);const docs=await scRead(),rows=scLedger(docs);
+  if(rows.some(r=>r.type!=='init'))throw Error('입출고가 이미 있는 장부입니다. 기초재고를 바꾸지 않았습니다. 새 장부를 시작하려는 경우에만 전체 초기화를 먼저 진행하세요.');
+  scOpening=docs;scRows=rows.map(r=>({...r}));
+  document.getElementById('scBasis').value=scData(docs,'materialResetMeta')?.basisDate||scDate(rows[0]?.date)||scToday();
+  document.getElementById('scIngredients').replaceChildren();
+  INGREDIENT_DB.forEach(ing=>{const o=document.createElement('option');o.value=ing.code+' - '+ing.name.replace(/\s+/g,' ');document.getElementById('scIngredients').appendChild(o);});
+  ['scIngredient','scLot','scReceipt','scQty','scExpiry','scMfg'].forEach(id=>document.getElementById(id).value='');
+  scRenderRows();document.getElementById('scStockModal').classList.add('open');
+ }catch(e){alert(e.message);}finally{scLock(false);}
+}
+function scAdd(){
+ if(scBusy)return;
+ try{
+  const input=document.getElementById('scIngredient').value.trim(),code=input.split(' - ')[0].trim();
+  const ing=INGREDIENT_DB.find(i=>i.code===code);
+  if(!ing)throw Error('원료 목록에서 코드와 원료명을 선택해주세요.');
+  const date=scDate(document.getElementById('scBasis').value),receivedDate=scDate(document.getElementById('scReceipt').value);
+  const exp=scDate(document.getElementById('scExpiry').value),mfg=scDate(document.getElementById('scMfg').value);
+  const lot=document.getElementById('scLot').value.trim(),qty=Number(document.getElementById('scQty').value);
+  if(!date||date>scToday()||!receivedDate||receivedDate>date)throw Error('기준일과 실제 입고일을 확인해주세요. 입고일은 기준일보다 늦을 수 없습니다.');
+  if(!lot||!lot.startsWith(ing.code+'-'))throw Error('해당 원료코드로 시작하는 실제 LOT 번호를 입력해주세요.');
+  if(!Number.isFinite(qty)||qty<=0||Math.abs(qty*1000-Math.round(qty*1000))>0.00001)throw Error('재고량은 0보다 큰 숫자로 소수점 3자리까지 입력해주세요.');
+  if(!exp&&!mfg)throw Error('소비기한 또는 제조일자를 입력해주세요.');
+  if(scRows.some(r=>r.code===ing.code&&r.lot===lot))throw Error('이미 목록에 있는 LOT입니다. 해당 행을 제거한 후 다시 입력해주세요.');
+  scRows.push({date,receivedDate,name:ing.name,code:ing.code,lot,qty,exp,mfg,dateType:exp?'exp':'mfg',type:'init',sourceType:'physical-count'});
+  scRenderRows();['scLot','scQty','scExpiry','scMfg'].forEach(id=>document.getElementById(id).value='');
+ }catch(e){alert(e.message);}
+}
+function scRenderRows(){
+ document.getElementById('scRows').innerHTML=scRows.map((r,i)=>'<tr><td>'+scEsc(r.code+' '+r.name)+'</td><td>'+scEsc(r.lot)+'</td><td>'+scEsc(r.receivedDate||r.date)+'</td><td>'+Number(r.qty).toFixed(3)+'</td><td>'+scEsc(r.exp||r.mfg)+'</td><td><button class="btn btn-danger btn-sm" onclick="scRemove('+i+')">목록에서 제외</button></td></tr>').join('');
+ document.getElementById('scTotal').textContent=scRows.length+'개 LOT / 합계 '+scRows.reduce((n,r)=>n+Number(r.qty),0).toFixed(3)+'kg (저장 전)';
+}
+function scRemove(i){if(!scBusy){scRows.splice(i,1);scRenderRows();}}
+async function scSave(){
+ if(scBusy||!scAllowed())return;
+ if(!scRows.length){alert('등록할 LOT를 추가해주세요.');return;}
+ const date=scDate(document.getElementById('scBasis').value);
+ if(!date||date>scToday()||scRows.some(r=>scDate(r.receivedDate||r.date)>date)){alert('기준일과 입고일을 확인해주세요.');return;}
+ if(!confirm(date+' 기준 '+scRows.length+'개 LOT의 기초재고를 저장할까요?'))return;
+ scLock(true);
+ try{
+  const docs=await scRead();if(!scSame(docs,scOpening))throw Error('서버 자료가 바뀌었습니다. 창을 닫고 다시 확인해주세요. 입력목록은 현재 화면에 남아 있습니다.');
+  const backup=await scBackup(docs,'opening-stock-save'),now=new Date().toISOString();
+  const rows=scRows.map((r,i)=>({...r,date,processId:r.processId||backup+'-'+i}));
+  const writes=[];
+  // stage의 월별 저장 계획을 수집하고 동일 트랜잭션으로 재고까지 반영한다.
+  await MESLedgerStore.stage({set:(ref,data)=>writes.push({id:ref.id,data})},window._db,rows);
+  const stock=rows.map(r=>({name:r.name.replace(/\n/g,' '),code:r.code,lot:r.lot,qty:r.qty,expiry:r.exp||'',mfg:r.mfg||'',dateType:r.dateType||'exp',receivedDate:r.receivedDate||date}));
+  writes.push({id:'ingStock',data:{data:JSON.stringify(stock),updatedAt:now}});
+  if(new Blob([JSON.stringify(stock)]).size>700000)throw Error('재고 자료 용량이 커 저장을 중단합니다.');
+  await scCommit(docs,writes);
+  ledgerRecords=rows;ingStock=stock;localStorage.removeItem('ledgerRecords');localStorage.removeItem('currentIngStock');
+  closeModal('scStockModal');renderLedger();alert('기초재고 '+rows.length+'개 LOT 저장 완료');
+ }catch(e){console.error(e);alert('저장을 완료하지 못했습니다. 입력목록을 유지합니다.\n'+e.message);}
+ finally{scLock(false);}
+}
+
 // ===== 초기화 =====
 (async ()=>{
   await loadFromFirebase();
@@ -1331,3 +1388,5 @@ async function loadFromFirebase(){
 </script>
 </body>
 </html>
+
+
