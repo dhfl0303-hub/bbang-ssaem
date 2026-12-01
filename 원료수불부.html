@@ -82,7 +82,7 @@ tr:hover td{background:var(--bg);}
 <script defer src="mes-responsive.js"></script>
 </head>
 <body>
-<div class="mes-version" style="position:fixed;top:4px;right:6px;z-index:9999;pointer-events:none;background:rgba(0,0,0,0.35);color:#fff;font-size:10px;padding:2px 7px;border-radius:8px;">v1.5 · 2026.12.01</div>
+<div class="mes-version" style="position:fixed;top:4px;right:6px;z-index:9999;pointer-events:none;background:rgba(0,0,0,0.35);color:#fff;font-size:10px;padding:2px 7px;border-radius:8px;">v1.6 · 2026.12.01</div>
 <div class="topbar">
   <button class="topbar-back" onclick="location.href='통합관리.html'">← 통합관리</button>
   <div class="topbar-title">📒 원료수불부</div>
@@ -103,6 +103,8 @@ tr:hover td{background:var(--bg);}
     </select>
     <button class="btn btn-danger" onclick="scOpenReset()">전체 초기화</button>
     <button class="btn btn-primary" onclick="scOpenStock()">기초재고 등록</button>
+    <button class="btn btn-outline" onclick="printLedger()">🖨️ 출력</button>
+    <button class="btn btn-outline" onclick="printFullLedgerPDF()">📄 전체기간 PDF</button>
     <div id="scStatus" role="status" style="width:100%;font-size:12px;color:var(--text2)">전체 초기화 → 기초재고 등록 순서로 진행하세요. 원료코드 목록은 유지됩니다.</div>
 
   </div>
