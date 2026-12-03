@@ -82,7 +82,7 @@ tr:hover td{background:var(--bg);}
 <script defer src="mes-responsive.js"></script>
 </head>
 <body>
-<div class="mes-version" style="position:fixed;top:4px;right:6px;z-index:9999;pointer-events:none;background:rgba(0,0,0,0.35);color:#fff;font-size:10px;padding:2px 7px;border-radius:8px;">v1.9 · 2026.12.01</div>
+<div class="mes-version" style="position:fixed;top:4px;right:6px;z-index:9999;pointer-events:none;background:rgba(0,0,0,0.35);color:#fff;font-size:10px;padding:2px 7px;border-radius:8px;">v1.10 · 2026.12.03</div>
 <div class="topbar">
   <button class="topbar-back" onclick="location.href='통합관리.html'">← 통합관리</button>
   <div class="topbar-title">📒 원료수불부</div>
@@ -106,7 +106,7 @@ tr:hover td{background:var(--bg);}
     <button class="btn btn-outline" onclick="printLedger()">🖨️ 출력</button>
     <button class="btn btn-outline" onclick="printFullLedgerPDF()">📄 전체기간 PDF</button>
     <button class="btn btn-success" onclick="downloadLedgerExcel()">엑셀 다운로드</button>
-    <div id="scStatus" role="status" style="width:100%;font-size:12px;color:var(--text2)">전체 초기화 → 기초재고 등록 순서로 진행하세요. 원료코드 목록은 유지됩니다.</div>
+    <div id="scStatus" role="status" style="width:100%;font-size:12px;color:var(--text2)">누락된 기초재고는 초기화 없이 추가할 수 있습니다. 기존 입출고는 유지되며 입력한 수량만 더해집니다.</div>
 
   </div>
   <div class="card">
@@ -139,7 +139,7 @@ tr:hover td{background:var(--bg);}
 <div class="modal-overlay" id="scStockModal"><div class="modal" style="width:1000px">
  <div class="modal-hd"><div class="modal-title">기초재고 등록</div></div>
  <div class="modal-bd">
- <p style="margin-bottom:12px">재고조사한 실제 수량을 LOT별로 입력하세요. 원료와 소비기한을 입력하면 원료코드-OI-소비기한 형식의 기초재고 LOT가 자동 생성됩니다.</p>
+ <p style="margin-bottom:12px">이번에 추가할 기초재고 수량만 LOT별로 입력하세요. 이미 등록한 수량은 다시 넣지 마세요. 기존 입출고는 유지되며 같은 원료·기초재고 LOT는 합산됩니다. LOT는 원료코드-OI-소비기한 형식으로 자동 생성됩니다.</p>
  <div class="form-grid">
  <div><label class="form-label">새 장부 기준일</label><input class="form-input" id="scBasis" type="text" inputmode="numeric" maxlength="10" placeholder="YYMMDD" autocomplete="off" onfocus="scDateFocus(this)" oninput="scDateInput(this)" onblur="scDateBlur(this)"></div>
  <div><label class="form-label">원료코드 · 원료명 검색</label><input class="form-input" id="scIngredient" list="scIngredients" autocomplete="off" oninput="scUpdateLot()" onchange="scUpdateLot()"><datalist id="scIngredients"></datalist></div>
@@ -1441,8 +1441,7 @@ async function scOpenStock(){
  if(scBusy||!scAllowed())return;
  try{
   scLock(true);const docs=await scRead(),rows=scLedger(docs);
-  if(rows.some(r=>r.type!=='init'))throw Error('입출고가 이미 있는 장부입니다. 기초재고를 바꾸지 않았습니다. 새 장부를 시작하려는 경우에만 전체 초기화를 먼저 진행하세요.');
-  scOpening=docs;scRows=rows.map(r=>({...r}));
+  scOpening=docs;scRows=[];
   document.getElementById('scBasis').value=scDisplayDate(scData(docs,'materialResetMeta')?.basisDate||rows[0]?.date||scToday());
   document.getElementById('scIngredients').replaceChildren();
   INGREDIENT_DB.forEach(ing=>{const o=document.createElement('option');o.value=ing.code+' - '+ing.name.replace(/\s+/g,' ');document.getElementById('scIngredients').appendChild(o);});
@@ -1526,26 +1525,39 @@ function scRenderRows(){
  document.getElementById('scTotal').textContent=scRows.length+'개 LOT / 합계 '+scRows.reduce((n,r)=>n+Number(r.qty),0).toFixed(3)+'kg (저장 전)';
 }
 function scRemove(i){if(!scBusy){scRows.splice(i,1);scRenderRows();}}
+function scAppendOpening(existing,stockBefore,additions){
+ const rows=existing.map(r=>({...r})),stock=stockBefore.map(r=>({...r}));
+ const same=(a,b)=>a.lot===b.lot&&(a.code?a.code===b.code:String(a.name||'').replace(/\s+/g,'')===String(b.name||'').replace(/\s+/g,''));
+ const sum=(a,b)=>{const value=(Math.round(Number(a)*1000)+Math.round(Number(b)*1000))/1000;if(!Number.isFinite(value))throw Error('기존 재고 수량을 확인해주세요.');return value;};
+ for(const add of additions){
+  const prev=rows.find(r=>r.type==='init'&&same(r,add));
+  if(prev)prev.qty=sum(prev.qty,add.qty);else rows.push({...add});
+  const item=stock.find(r=>same(r,add));
+  if(item)item.qty=sum(item.qty,add.qty);
+  else stock.push({name:add.name.replace(/\n/g,' '),code:add.code,lot:add.lot,qty:add.qty,expiry:add.exp||'',mfg:add.mfg||'',dateType:add.dateType||'exp'});
+ }
+ return {rows,stock};
+}
 async function scSave(){
  if(scBusy||!scAllowed())return;
  if(!scRows.length){alert('등록할 LOT를 추가해주세요.');return;}
  const date=scDate(document.getElementById('scBasis').value);
  if(!date||date>scToday()){alert('기준일을 확인해주세요.');return;}
- if(!confirm(date+' 기준 '+scRows.length+'개 LOT의 기초재고를 저장할까요?'))return;
+ if(!confirm(date+' 기준 '+scRows.length+'개 LOT / '+scRows.reduce((s,r)=>s+Number(r.qty),0).toFixed(3)+'kg을 추가할까요?\n기존 입출고는 유지되며 위 수량만 더해집니다. 이미 등록한 수량을 다시 입력하지 않았는지 확인해주세요.'))return;
  scLock(true);
  try{
   const docs=await scRead();if(!scSame(docs,scOpening))throw Error('서버 자료가 바뀌었습니다. 창을 닫고 다시 확인해주세요. 입력목록은 현재 화면에 남아 있습니다.');
   const backup=await scBackup(docs,'opening-stock-save'),now=new Date().toISOString();
-  const rows=scRows.map((r,i)=>({...r,date,processId:r.processId||backup+'-'+i}));
+  const additions=scRows.map((r,i)=>({...r,date,processId:backup+'-'+i}));
+  const {rows,stock}=scAppendOpening(scLedger(docs),scArray(scData(docs,'ingStock'),'원료재고'),additions);
   const writes=[];
   // stage의 월별 저장 계획을 수집하고 동일 트랜잭션으로 재고까지 반영한다.
   await MESLedgerStore.stage({set:(ref,data)=>writes.push({id:ref.id,data})},window._db,rows);
-  const stock=rows.map(r=>({name:r.name.replace(/\n/g,' '),code:r.code,lot:r.lot,qty:r.qty,expiry:r.exp||'',mfg:r.mfg||'',dateType:r.dateType||'exp'}));
   writes.push({id:'ingStock',data:{data:JSON.stringify(stock),updatedAt:now}});
   if(new Blob([JSON.stringify(stock)]).size>700000)throw Error('재고 자료 용량이 커 저장을 중단합니다.');
   await scCommit(docs,writes);
   ledgerRecords=rows;ingStock=stock;localStorage.removeItem('ledgerRecords');localStorage.removeItem('currentIngStock');
-  closeModal('scStockModal');renderLedger();alert('기초재고 '+rows.length+'개 LOT 저장 완료');
+  scRows=[];scOpening=null;closeModal('scStockModal');renderLedger();alert('누락 기초재고 '+additions.length+'개 LOT 추가 완료\n기존 입출고 기록은 유지되었습니다.');
  }catch(e){console.error(e);alert('저장을 완료하지 못했습니다. 입력목록을 유지합니다.\n'+e.message);}
  finally{scLock(false);}
 }
