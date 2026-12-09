@@ -172,7 +172,7 @@ select.td-input{cursor:pointer;}
 <script defer src="mes-responsive.js"></script>
 </head>
 <body>
-<div class="mes-version" style="position:fixed;top:4px;right:6px;z-index:9999;pointer-events:none;background:rgba(0,0,0,0.42);color:#fff;font-size:10px;padding:2px 7px;border-radius:8px;">v1.7 · 2026.12.09</div>
+<div class="mes-version" style="position:fixed;top:4px;right:6px;z-index:9999;pointer-events:none;background:rgba(0,0,0,0.42);color:#fff;font-size:10px;padding:2px 7px;border-radius:8px;">v1.10 · 2026.12.09</div>
 
 <!-- 계산기 모달 -->
 <div class="modal-overlay" id="calcModal" onclick="closeModalOutside(event,'calcModal')">
@@ -721,6 +721,8 @@ function init(){
   document.getElementById('inDateRaw').value = yy+mm+dd;
   onInDateInput();
   initCanvases();
+  setSlash('write',true);
+  setSlash('approve',false);
   renderHistory();
   for(let i=0;i<10;i++) addRow();
   initSignModal();
@@ -817,6 +819,8 @@ function setupCanvas(canvas, id){
 
 function setSlash(id, on){
   slashState[id] = on;
+  const hint=document.getElementById('hint-'+id);
+  if(hint)hint.style.display=on?'none':'';
   const slash = document.getElementById('slash-'+id);
   const canvas = document.getElementById('canvas-'+id);
   const btn = document.getElementById('slashBtn-'+id);
@@ -836,7 +840,7 @@ function toggleSlash(id){
 }
 
 function clearCanvas(id){
-  setSlash(id, false);
+  setSlash(id, id==='write');
   const canvas = document.getElementById('canvas-'+id);
   canvasData[id].ctx.clearRect(0,0,canvas.width,canvas.height);
 }
@@ -1753,11 +1757,18 @@ function startNewIncomingForm(){
 // 원료별 규격은 ingredientDB의 incomingPackKg에 보관한다. 출력 데이터에는 추가하지 않는다.
 const packSaves=new Set();
 function packIngredient(prefix,id){const code=document.getElementById(prefix+'lot-code-'+id)?.value.trim();return INGREDIENT_DB.find(i=>i.code===code);}
-function packFill(prefix,id){const el=document.getElementById(prefix+'pack-'+id);if(!el)return;const ing=packIngredient(prefix,id);el.value=Number(ing?.incomingPackKg)>0?ing.incomingPackKg:'';el.dataset.code=ing?.code||'';el.dataset.error='';}
+function packStatus(el,prefix,id){
+ const dot=document.getElementById(prefix+'pack-status-'+id);if(!dot)return;
+ const kg=Number(packIngredient(prefix,id)?.incomingPackKg);
+ const registered=Number.isFinite(kg)&&kg>0&&el.dataset.error!=='1'&&Number(el.value)===kg;
+ dot.style.background=registered?'#16a34a':'#dc2626';
+ dot.title=registered?'규격 등록됨':'규격 미등록 또는 변경사항 저장 전';dot.setAttribute('aria-label',dot.title);
+}
+function packFill(prefix,id){const el=document.getElementById(prefix+'pack-'+id);if(!el)return;const ing=packIngredient(prefix,id);el.value=Number(ing?.incomingPackKg)>0?ing.incomingPackKg:'';el.dataset.code=ing?.code||'';el.dataset.error='';packStatus(el,prefix,id);}
 async function packRemember(el,prefix,id){
  const ing=packIngredient(prefix,id),kg=Number(el.value);
- if(!ing||!Number.isFinite(kg)||kg<=0){el.dataset.error='1';alert('원료를 선택하고 0보다 큰 규격(kg)을 입력해주세요.');return;}
- const code=ing.code;el.dataset.error='1';el.disabled=true;
+ if(!ing||!Number.isFinite(kg)||kg<=0){el.dataset.error='1';packStatus(el,prefix,id);alert('원료를 선택하고 0보다 큰 규격(kg)을 입력해주세요.');return;}
+ const code=ing.code;el.dataset.error='1';el.disabled=true;packStatus(el,prefix,id);
  const task=(async()=>{
   if(!window._db)throw Error('서버 연결을 확인해주세요.');
   const ref=window._db.collection('appData').doc('ingredientDB');
@@ -1765,7 +1776,7 @@ async function packRemember(el,prefix,id){
   const local=INGREDIENT_DB.find(i=>i.code===code);if(local)local.incomingPackKg=kg;
   if(packIngredient(prefix,id)?.code===code&&Number(el.value)===kg)el.dataset.error='';
  })();packSaves.add(task);
- try{await task;}catch(e){alert('규격을 기억하지 못했습니다. 다시 입력해주세요.\n'+e.message);}finally{packSaves.delete(task);el.disabled=false;}
+ try{await task;}catch(e){alert('규격을 기억하지 못했습니다. 다시 입력해주세요.\n'+e.message);}finally{packSaves.delete(task);el.disabled=false;packStatus(el,prefix,id);}
 }
 function packCompute(input,spec){
  if(input.dataset.pending!=='1')return true;
@@ -1804,6 +1815,9 @@ function packInstall(prefix,id){
  if(supplier){supplier.addEventListener('change',()=>fillSupplierDown(supplier));supplier.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.isComposing){e.preventDefault();fillSupplierDown(supplier);hideAC(supplier.id);}});}
  const cell=document.createElement('td');cell.style.cssText='border:1px solid var(--border);padding:3px;';
  const spec=document.createElement('input');spec.className='td-input';spec.id=prefix+'pack-'+id;spec.type='number';spec.min='0.001';spec.step='any';spec.style.cssText='width:75px;text-align:center';spec.setAttribute('aria-label','규격 kg');cell.append(spec);qty.closest('td').before(cell);
+ cell.style.position='relative';cell.style.paddingRight='17px';
+ const dot=document.createElement('span');dot.id=prefix+'pack-status-'+id;dot.setAttribute('role','img');dot.style.cssText='position:absolute;top:7px;right:5px;width:9px;height:9px;border-radius:50%;background:#dc2626;pointer-events:none';cell.append(dot);
+ spec.addEventListener('input',()=>packStatus(spec,prefix,id));
  qty.dataset.pending='0';qty.addEventListener('input',()=>qty.dataset.pending='1');
  spec.onchange=()=>packRemember(spec,prefix,id);
  qty.onkeydown=e=>{if(e.key!=='Enter'||e.isComposing)return;e.preventDefault();if(!packCompute(qty,spec))return;
