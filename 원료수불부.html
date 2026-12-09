@@ -82,7 +82,7 @@ tr:hover td{background:var(--bg);}
 <script defer src="mes-responsive.js"></script>
 </head>
 <body>
-<div class="mes-version" style="position:fixed;top:4px;right:6px;z-index:9999;pointer-events:none;background:rgba(0,0,0,0.35);color:#fff;font-size:10px;padding:2px 7px;border-radius:8px;">v1.11 · 2026.12.09</div>
+<div class="mes-version" style="position:fixed;top:4px;right:6px;z-index:9999;pointer-events:none;background:rgba(0,0,0,0.35);color:#fff;font-size:10px;padding:2px 7px;border-radius:8px;">v1.12 · 2026.12.09</div>
 <div class="topbar">
   <button class="topbar-back" onclick="location.href='통합관리.html'">← 통합관리</button>
   <div class="topbar-title">📒 원료수불부</div>
@@ -134,8 +134,8 @@ tr:hover td{background:var(--bg);}
    <label class="form-label">원료코드 (자동 생성)</label><input class="form-input" id="imCode" readonly>
    <label class="form-label">원료명</label><input class="form-input" id="imName" autocomplete="off">
    <label class="form-label">원산지</label><input class="form-input" id="imOrigin">
-   <label class="form-label">보관방법</label><input class="form-input" id="imStorage">
-   <label class="form-label">단위</label><select class="form-input" id="imUnit"><option value="kg">kg</option><option value="g">g</option><option value="ea">ea</option></select>
+   <label class="form-label">보관방법</label><select class="form-input" id="imStorage"><option value="실온(1~35℃)">실온(1~35℃)</option><option value="냉장(-2~10℃)">냉장(-2~10℃)</option><option value="냉동(-18℃ 이하)">냉동(-18℃ 이하)</option></select>
+   <label class="form-label">단위</label><input class="form-input" id="imUnit" value="kg" readonly>
   </div>
   <div id="imDeleteFields" hidden>
    <label class="form-label">삭제할 원료</label><select class="form-input" id="imTarget"></select>
@@ -1281,7 +1281,7 @@ async function imOpen(deleting){
   document.getElementById('imRun').textContent=deleting?'삭제':'등록';
   document.getElementById('imNewFields').hidden=deleting;document.getElementById('imDeleteFields').hidden=!deleting;
   document.getElementById('imCode').value=imNextCode(INGREDIENT_DB);
-  ['imName','imOrigin','imStorage'].forEach(id=>document.getElementById(id).value='');document.getElementById('imUnit').value='kg';
+  ['imName','imOrigin'].forEach(id=>document.getElementById(id).value='');document.getElementById('imStorage').selectedIndex=0;document.getElementById('imUnit').value='kg';
   const select=document.getElementById('imTarget');select.replaceChildren();
   for(const ing of INGREDIENT_DB){const o=document.createElement('option');o.value=ing.code;o.textContent=ing.code+' - '+ing.name.replace(/\s+/g,' ');select.append(o);}
   document.getElementById('imModal').classList.add('open');
@@ -1309,7 +1309,9 @@ async function imSave(){
     result=list.filter(i=>i.code!==code);
    }else{
     if(list.some(i=>i.name.replace(/\s+/g,'')===name.replace(/\s+/g,'')))throw Error('이미 존재하는 원료명입니다.');
-    registeredCode=imNextCode(list);result=[...list,{code:registeredCode,name,origin:document.getElementById('imOrigin').value.trim(),storage:document.getElementById('imStorage').value.trim(),unit:document.getElementById('imUnit').value}];
+    const storage=document.getElementById('imStorage').value;
+    if(!['실온(1~35℃)','냉장(-2~10℃)','냉동(-18℃ 이하)'].includes(storage))throw Error('보관방법을 선택해주세요.');
+    registeredCode=imNextCode(list);result=[...list,{code:registeredCode,name,origin:document.getElementById('imOrigin').value.trim(),storage,unit:'kg'}];
    }
    tx.set(backup,{data:JSON.stringify(list),createdAt:new Date().toISOString(),action:imDeleting?'delete':'register'});
    tx.set(ref,{...snap.data(),data:JSON.stringify(result),updatedAt:new Date().toISOString()});
