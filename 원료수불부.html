@@ -82,7 +82,7 @@ tr:hover td{background:var(--bg);}
 <script defer src="mes-responsive.js"></script>
 </head>
 <body>
-<div class="mes-version" style="position:fixed;top:4px;right:6px;z-index:9999;pointer-events:none;background:rgba(0,0,0,0.35);color:#fff;font-size:10px;padding:2px 7px;border-radius:8px;">v1.10 · 2026.12.03</div>
+<div class="mes-version" style="position:fixed;top:4px;right:6px;z-index:9999;pointer-events:none;background:rgba(0,0,0,0.35);color:#fff;font-size:10px;padding:2px 7px;border-radius:8px;">v1.11 · 2026.12.09</div>
 <div class="topbar">
   <button class="topbar-back" onclick="location.href='통합관리.html'">← 통합관리</button>
   <div class="topbar-title">📒 원료수불부</div>
@@ -103,6 +103,8 @@ tr:hover td{background:var(--bg);}
     </select>
     <button class="btn btn-danger" onclick="scOpenReset()">전체 초기화</button>
     <button class="btn btn-primary" onclick="scOpenStock()">기초재고 등록</button>
+    <button class="btn btn-success" onclick="imOpen(false)">신규 원료 등록</button>
+    <button class="btn btn-outline" onclick="imOpen(true)">기존 원료 삭제</button>
     <button class="btn btn-outline" onclick="printLedger()">🖨️ 출력</button>
     <button class="btn btn-outline" onclick="printFullLedgerPDF()">📄 전체기간 PDF</button>
     <button class="btn btn-success" onclick="downloadLedgerExcel()">엑셀 다운로드</button>
@@ -125,6 +127,23 @@ tr:hover td{background:var(--bg);}
   </div>
 </div>
 
+<div class="modal-overlay" id="imModal"><div class="modal">
+ <div class="modal-hd"><div class="modal-title" id="imTitle">신규 원료 등록</div></div>
+ <div class="modal-bd">
+  <div id="imNewFields">
+   <label class="form-label">원료코드 (자동 생성)</label><input class="form-input" id="imCode" readonly>
+   <label class="form-label">원료명</label><input class="form-input" id="imName" autocomplete="off">
+   <label class="form-label">원산지</label><input class="form-input" id="imOrigin">
+   <label class="form-label">보관방법</label><input class="form-input" id="imStorage">
+   <label class="form-label">단위</label><select class="form-input" id="imUnit"><option value="kg">kg</option><option value="g">g</option><option value="ea">ea</option></select>
+  </div>
+  <div id="imDeleteFields" hidden>
+   <label class="form-label">삭제할 원료</label><select class="form-input" id="imTarget"></select>
+   <p style="margin-top:12px;color:var(--danger)">원료코드 목록에서 삭제합니다. 수불·입고·재고 등 사용 기록이 있는 원료는 기록 보호를 위해 삭제할 수 없습니다.</p>
+  </div>
+ </div>
+ <div class="modal-ft"><button class="btn btn-outline" onclick="if(!imBusy)closeModal('imModal')">취소</button><button class="btn btn-primary" id="imRun" onclick="imSave()">등록</button></div>
+</div></div>
 <div class="modal-overlay" id="scResetModal"><div class="modal">
  <div class="modal-hd"><div class="modal-title">원료수불부 전체 초기화</div></div>
  <div class="modal-bd">
@@ -1240,6 +1259,64 @@ async function saveOut(){
 }
 
 // ===== Firebase 직접 읽기/쓰기 =====
+let imBusy=false,imDeleting=false;
+function imNextCode(items){return 'M'+String(Math.max(0,...items.map(i=>/^M\d+$/.test(i.code||'')?Number(i.code.slice(1)):0))+1).padStart(3,'0');}
+function imUsed(value,ing){
+ if(Array.isArray(value))return value.some(v=>imUsed(v,ing));
+ if(value&&typeof value==='object')return Object.entries(value).some(([k,v])=>imUsed(v,ing));
+ if(typeof value!=='string')return false;
+ if(value===ing.code||value.startsWith(ing.code+'-')||value.replace(/\s+/g,'')===ing.name.replace(/\s+/g,''))return true;
+ if(/^[\[{]/.test(value.trim())){try{return imUsed(JSON.parse(value),ing);}catch(e){return false;}}
+ return false;
+}
+async function imOpen(deleting){
+ if(imBusy||scBusy||!scAllowed())return;
+ imBusy=true;
+ try{
+  if(!window._db)throw Error('서버 연결을 확인해주세요.');
+  const snap=await window._db.collection('appData').doc('ingredientDB').get({source:'server'});
+  if(!snap.exists)throw Error('서버 원료 목록이 없습니다. 등록을 중단합니다.');
+  INGREDIENT_DB=scArray(snap.data(),'원료 목록');imDeleting=deleting;
+  document.getElementById('imTitle').textContent=deleting?'기존 원료 삭제':'신규 원료 등록';
+  document.getElementById('imRun').textContent=deleting?'삭제':'등록';
+  document.getElementById('imNewFields').hidden=deleting;document.getElementById('imDeleteFields').hidden=!deleting;
+  document.getElementById('imCode').value=imNextCode(INGREDIENT_DB);
+  ['imName','imOrigin','imStorage'].forEach(id=>document.getElementById(id).value='');document.getElementById('imUnit').value='kg';
+  const select=document.getElementById('imTarget');select.replaceChildren();
+  for(const ing of INGREDIENT_DB){const o=document.createElement('option');o.value=ing.code;o.textContent=ing.code+' - '+ing.name.replace(/\s+/g,' ');select.append(o);}
+  document.getElementById('imModal').classList.add('open');
+ }catch(e){alert(e.message);}finally{imBusy=false;}
+}
+async function imSave(){
+ if(imBusy||scBusy||!scAllowed())return;
+ const name=document.getElementById('imName').value.trim(),code=document.getElementById('imTarget').value;
+ if(!imDeleting&&!name){alert('원료명을 입력해주세요.');return;}
+ if(imDeleting&&!confirm('선택한 원료코드를 삭제할까요? 사용 기록이 있으면 삭제하지 않습니다.'))return;
+ imBusy=true;document.querySelectorAll('#imModal button,#imModal input,#imModal select').forEach(e=>e.disabled=true);
+ try{
+  const db=window._db;if(!db)throw Error('서버 연결을 확인해주세요.');
+  const docs=imDeleting?await scRead():[];
+  // 배합비 등 코드 참조가 있는 경우도 삭제하지 않는다.
+  if(imDeleting){const r=await db.collection('appData').doc('recipeDB').get({source:'server'});docs.push({id:r.id,exists:r.exists,data:r.exists?r.data():null});}
+  const ref=db.collection('appData').doc('ingredientDB'),backup=db.collection('appData').doc('ingredientDB_backup_'+Date.now()+'_'+crypto.randomUUID());
+  let result,registeredCode;
+  await db.runTransaction(async tx=>{
+   const snap=await tx.get(ref);if(!snap.exists)throw Error('서버 원료 목록이 없습니다.');
+   const list=scArray(snap.data(),'원료 목록');
+   if(imDeleting){
+    const ing=list.find(i=>i.code===code);if(!ing)throw Error('이미 삭제되었거나 원료 정보가 바뀌었습니다.');
+    for(const old of docs){const current=await tx.get(db.collection('appData').doc(old.id));if(current.exists!==old.exists||!scSame(current.exists?current.data():null,old.data))throw Error('서버 자료가 변경되었습니다. 다시 시도해주세요.');if(imUsed(old.data,ing))throw Error(ing.code+' '+ing.name+'은 사용 기록 또는 배합비가 있어 삭제할 수 없습니다. 기존 기록은 변경하지 않았습니다.');}
+    result=list.filter(i=>i.code!==code);
+   }else{
+    if(list.some(i=>i.name.replace(/\s+/g,'')===name.replace(/\s+/g,'')))throw Error('이미 존재하는 원료명입니다.');
+    registeredCode=imNextCode(list);result=[...list,{code:registeredCode,name,origin:document.getElementById('imOrigin').value.trim(),storage:document.getElementById('imStorage').value.trim(),unit:document.getElementById('imUnit').value}];
+   }
+   tx.set(backup,{data:JSON.stringify(list),createdAt:new Date().toISOString(),action:imDeleting?'delete':'register'});
+   tx.set(ref,{...snap.data(),data:JSON.stringify(result),updatedAt:new Date().toISOString()});
+  });
+  INGREDIENT_DB=result;closeModal('imModal');renderLedger();alert(imDeleting?'원료코드 삭제 완료':name+' ('+registeredCode+') 등록 완료');
+ }catch(e){alert('저장하지 못했습니다.\n'+e.message);}finally{imBusy=false;document.querySelectorAll('#imModal button,#imModal input,#imModal select').forEach(e=>e.disabled=false);}
+}
 function saveIngredientDB(){
   if(!window._db) return;
   window._db.collection('appData').doc('ingredientDB').set({ data: JSON.stringify(INGREDIENT_DB), updatedAt: new Date().toISOString() })
