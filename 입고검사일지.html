@@ -20,7 +20,7 @@ body{font-family:"Noto Sans KR",sans-serif;background:var(--bg);color:var(--text
 
 /* 탭 */
 .tab-bar{display:flex;background:#fff;border-bottom:2px solid var(--border);position:sticky;top:0;z-index:100;}
-.tab{flex:1;padding:14px;text-align:center;font-size:14px;font-weight:700;color:var(--text3);cursor:pointer;border-bottom:3px solid transparent;margin-bottom:-2px;transition:all 0.15s;}
+.tab{flex:0 0 auto;white-space:nowrap;padding:14px;text-align:center;font-size:14px;font-weight:700;color:var(--text3);cursor:pointer;border-bottom:3px solid transparent;margin-bottom:-2px;transition:all 0.15s;}
 .tab.active{color:var(--primary);border-bottom-color:var(--primary);}
 
 .page{display:none;padding:16px;}
@@ -172,7 +172,7 @@ select.td-input{cursor:pointer;}
 <script defer src="mes-responsive.js"></script>
 </head>
 <body>
-<div class="mes-version" style="position:fixed;top:4px;right:6px;z-index:9999;pointer-events:none;background:rgba(0,0,0,0.42);color:#fff;font-size:10px;padding:2px 7px;border-radius:8px;">v1.10 · 2026.12.09</div>
+<div class="mes-version" style="position:fixed;top:4px;right:6px;z-index:9999;pointer-events:none;background:rgba(0,0,0,0.42);color:#fff;font-size:10px;padding:2px 7px;border-radius:8px;">v1.18 · 2026.12.10</div>
 
 <!-- 계산기 모달 -->
 <div class="modal-overlay" id="calcModal" onclick="closeModalOutside(event,'calcModal')">
@@ -227,7 +227,6 @@ select.td-input{cursor:pointer;}
     <div class="card-hd">
       <div class="card-hd-title">📋 원부재료 입고 검사 일지</div>
       <div style="display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;">
-        <button class="btn btn-sm btn-primary" onclick="startNewIncomingForm()">📝 새 작성</button>
         <button class="btn btn-sm btn-outline" onclick="openSupplierModal()">🏢 거래처 관리</button>
       </div>
     </div>
@@ -366,7 +365,11 @@ select.td-input{cursor:pointer;}
 
   <!-- 저장 버튼 -->
   <div class="bottom-action">
-    <button class="btn btn-success btn-full" onclick="saveRecord()">💾 저장하기</button>
+    <div id="draftStatus" role="status" style="display:none;padding:10px;color:#dc2626"></div>
+    <div style="display:flex;flex-wrap:nowrap;gap:10px">
+      <button class="btn" style="flex:1;min-width:0;background:#dc2626;border-color:#dc2626;color:#fff;justify-content:center" onclick="saveDraftManually()">임시저장</button>
+      <button class="btn btn-success" style="flex:1;min-width:0;justify-content:center" id="confirmIncoming" onclick="saveRecord()">확정저장</button>
+    </div>
   </div>
 </div>
 
@@ -568,6 +571,7 @@ function filterAC(inputId, type){
     :INGREDIENT_DB.map(i=>({label:i.code+' - '+i.name,value:i.name,code:i.code}));
   const filtered=q?items.filter(i=>normalize(i.label).includes(q)||normalize(i.value).includes(q)):items;
   list.replaceChildren();
+  list._items=filtered.slice(0,20);list._active=-1;
   filtered.slice(0,20).forEach(item=>{
     const option=document.createElement('div');
     option.className='ac-item';
@@ -586,6 +590,29 @@ function filterAC(inputId, type){
     const matches=INGREDIENT_DB.filter(i=>normalize(i.name)===q||normalize(i.code)===q);
     if(q&&matches.length===1) applyACProduct(inputId,matches[0]);
   }
+}
+function productKeydown(event,prefix,id){
+ if(event.isComposing||event.keyCode===229)return;
+ const input=document.getElementById(prefix+'product-'+id),list=document.getElementById('ac-'+input.id);
+ if(event.key==='Escape'){hideAC(input.id);return;}
+ if(event.key==='ArrowDown'||event.key==='ArrowUp'){
+  event.preventDefault();if(!list.classList.contains('open'))filterAC(input.id,'product');
+  const n=(list._items||[]).length;if(!n)return;
+  list._active=list._active<0?(event.key==='ArrowDown'?0:n-1):(list._active+(event.key==='ArrowDown'?1:-1)+n)%n;
+  Array.from(list.children).forEach((option,i)=>{option.style.background=i===list._active?'#dbeafe':'';option.style.fontWeight=i===list._active?'700':'';});
+  list.children[list._active]?.scrollIntoView({block:'nearest'});return;
+ }
+ if(event.key!=='Enter')return;
+ event.preventDefault();
+ const item=list.classList.contains('open')&&(list._active>=0||input.value.trim())?list._items?.[list._active>=0?list._active:0]:null;
+ if(item)selectAC(input.id,item.value,'product',item.code);
+ else if(input.value.trim()){
+  const norm=v=>String(v).replace(/\s+/g,'').toLowerCase();
+  const matches=INGREDIENT_DB.filter(i=>norm(i.name)===norm(input.value)||norm(i.code)===norm(input.value));
+  if(matches.length!==1)return;
+  selectAC(input.id,matches[0].name,'product',matches[0].code);
+ }
+ moveToNextDate(event,prefix,id,'product');
 }
 function selectAC(inputId,value,type,code){
   const input=document.getElementById(inputId);
@@ -724,7 +751,7 @@ function init(){
   setSlash('write',true);
   setSlash('approve',false);
   renderHistory();
-  for(let i=0;i<10;i++) addRow();
+  for(let i=0;i<15;i++) addRow();
   initSignModal();
 }
 
@@ -1135,14 +1162,15 @@ async function saveRecord(){
     const vehicle = getOX('vehicle',id);
     const cert = getOX('cert',id);
     const temp = document.getElementById('temp-'+id).value;
-    if(!supplier && !product) return;
-    rows.push({syncId:'INROW-'+(crypto.randomUUID?crypto.randomUUID():(Date.now()+'-'+id)),code:lotCode,supplier, product, lot, qty, mfg, exp, expVal, dateType, ss, label, pack, vehicle, cert, temp});
+    if(!product&&!lotCode&&!qty&&!mfgRaw&&!expRaw&&!temp) return;
+    tr.dataset.syncId ||= 'INROW-'+crypto.randomUUID();
+    rows.push({syncId:tr.dataset.syncId,code:lotCode,supplier, product, lot, qty, mfg, exp, expVal, dateType, ss, label, pack, vehicle, cert, temp});
   });
 
   if(!rows.length){ alert('입고 항목을 입력해주세요'); return; }
 
   const record = {
-    syncId:'INCOMING-'+(crypto.randomUUID?crypto.randomUUID():(Date.now()+'-'+Math.random().toString(36).slice(2))),
+    syncId:draftIdentity,
     id: Date.now(),
     date,
     inspector: '이광훈',
@@ -1153,10 +1181,7 @@ async function saveRecord(){
     savedAt: new Date().toISOString()
   };
 
-  records.unshift(record);
-  await saveRecordsToFirebase();
-  alert('저장됐습니다!');
-  switchTab('history');
+  await confirmIncomingRecord(record);
 }
 
 // ===== 저장내역 =====
@@ -1743,7 +1768,7 @@ function startNewIncomingForm(){
 
   document.getElementById('mainTbody').innerHTML = '';
   rowCount = 0;
-  for(let i=0;i<10;i++) addRow();
+  for(let i=0;i<15;i++) addRow();
 
   document.getElementById('nonconformity').value = '';
   document.getElementById('corrective').value = '';
@@ -1776,7 +1801,7 @@ async function packRemember(el,prefix,id){
   const local=INGREDIENT_DB.find(i=>i.code===code);if(local)local.incomingPackKg=kg;
   if(packIngredient(prefix,id)?.code===code&&Number(el.value)===kg)el.dataset.error='';
  })();packSaves.add(task);
- try{await task;}catch(e){alert('규격을 기억하지 못했습니다. 다시 입력해주세요.\n'+e.message);}finally{packSaves.delete(task);el.disabled=false;packStatus(el,prefix,id);}
+ try{await task;}catch(e){alert('규격을 기억하지 못했습니다. 다시 입력해주세요.\n'+e.message);}finally{packSaves.delete(task);el.disabled=false;packStatus(el,prefix,id);draftAutoSave();}
 }
 function packCompute(input,spec){
  if(input.dataset.pending!=='1')return true;
@@ -1796,7 +1821,11 @@ function moveToNextDate(event,prefix,id,field){
  if(index<0)return;
  if(index===rows.length-1){if(prefix)addEditRow();else addRow();}
  const next=body.querySelectorAll('tr')[index+1];
- const input=next?.querySelector('input[id^="'+prefix+field+'-"]');
+ let input=next?.querySelector('input[id^="'+prefix+field+'-"]');
+ if(['mfg','exp','exp-raw'].includes(field)&&input?.disabled){
+  const other=field==='mfg'?(prefix?'exp':'exp-raw'):'mfg';
+  input=next?.querySelector('input[id^="'+prefix+other+'-"]');
+ }
  if(input){input.focus();input.select();}
 }
 function fillSupplierDown(input){
@@ -1812,6 +1841,7 @@ function inheritSupplier(bodyId){
 function packInstall(prefix,id){
  const qty=document.getElementById(prefix+'qty-'+id);if(!qty||document.getElementById(prefix+'pack-'+id))return;
  const supplier=document.getElementById(prefix+'supplier-'+id);
+ const product=document.getElementById(prefix+'product-'+id);if(product)product.onkeydown=e=>productKeydown(e,prefix,id);
  if(supplier){supplier.addEventListener('change',()=>fillSupplierDown(supplier));supplier.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.isComposing){e.preventDefault();fillSupplierDown(supplier);hideAC(supplier.id);}});}
  const cell=document.createElement('td');cell.style.cssText='border:1px solid var(--border);padding:3px;';
  const spec=document.createElement('input');spec.className='td-input';spec.id=prefix+'pack-'+id;spec.type='number';spec.min='0.001';spec.step='any';spec.style.cssText='width:75px;text-align:center';spec.setAttribute('aria-label','규격 kg');cell.append(spec);qty.closest('td').before(cell);
@@ -1825,7 +1855,7 @@ function packInstall(prefix,id){
   const rows=Array.from(document.querySelectorAll('#editRowTbody tr')),index=rows.indexOf(qty.closest('tr'));if(index===rows.length-1)addEditRow();const next=document.querySelectorAll('#editRowTbody tr')[index+1]?.querySelector('input[id^="edit-qty-"]');if(next){next.focus();next.select();}
  };
  document.getElementById(prefix+'lot-code-'+id)?.addEventListener('change',()=>packFill(prefix,id));
- for(const field of ['mfg',prefix?'exp':'exp-raw']){
+ for(const field of ['mfg',prefix?'exp':'exp-raw','pack','temp']){
   const dateInput=document.getElementById(prefix+field+'-'+id);
   if(dateInput)dateInput.onkeydown=e=>moveToNextDate(e,prefix,id,field);
  }
@@ -1843,8 +1873,107 @@ async function packReady(tbody){
 }
 const originalSaveRecord=saveRecord;saveRecord=async function(){if(await packReady('mainTbody'))return originalSaveRecord();};
 const originalSaveEditRecord=saveEditRecord;saveEditRecord=async function(){if(await packReady('editRowTbody'))return originalSaveEditRecord();};
+// 원료별 날짜 선택. 날짜 값은 원료DB에 저장하지 않는다.
+const datePreferenceSaves=new Set();
+function validDateDigits(value){const d=String(value||'').replace(/\D/g,'');if(d.length!==6)return false;const iso='20'+d.slice(0,2)+'-'+d.slice(2,4)+'-'+d.slice(4);const dt=new Date(iso+'T00:00:00Z');return !isNaN(dt)&&dt.toISOString().slice(0,10)===iso;}
+function dateFields(prefix,id){return {mfg:document.getElementById(prefix+'mfg-'+id),exp:document.getElementById(prefix+(prefix?'exp':'exp-raw')+'-'+id)};}
+function applyDateChoice(prefix,id){
+ const ing=packIngredient(prefix,id),f=dateFields(prefix,id);if(!f.mfg||!f.exp)return;
+ // 기존 날짜는 지우지 않고, 저장된 행은 당시 기록한 날짜 종류를 우선한다.
+ const rowType=f.mfg.value&&!f.exp.value?'mfg':f.exp.value&&!f.mfg.value?'exp':'';
+ const type=rowType||ing?.incomingDateType||'';
+ f.mfg.disabled=type==='exp';f.exp.disabled=type==='mfg';
+ for(const el of [f.mfg,f.exp]){el.style.background=el.disabled?'#e9edf1':'';el.title=el.disabled?'이 원료는 다른 날짜 칸을 사용합니다.':'';}
+ const lotExp=document.getElementById(prefix+'lot-exp-'+id);if(lotExp)lotExp.readOnly=true;
+}
+async function rememberDateChoice(prefix,id,type){
+ const ing=packIngredient(prefix,id);if(!ing)return;
+ const row=document.getElementById(prefix+'row-'+id);const code=ing.code;
+ if(ing.incomingDateType===type&&row.dataset.dateError!=='1')return;
+ ing.incomingDateType=type;applyDateChoice(prefix,id);row.dataset.dateError='1';
+ const task=(async()=>{if(!window._db)throw Error('서버 연결이 없습니다.');const ref=window._db.collection('appData').doc('ingredientDB');await window._db.runTransaction(async tx=>{const s=await tx.get(ref);if(!s.exists)throw Error('원료 목록이 없습니다.');const data=s.data(),list=JSON.parse(data.data),item=list.find(i=>i.code===code);if(!item)throw Error('원료코드가 없습니다.');item.incomingDateType=type;tx.set(ref,{...data,data:JSON.stringify(list),updatedAt:new Date().toISOString()});});row.dataset.dateError='';})();
+ datePreferenceSaves.add(task);try{await task;}catch(e){alert('원료의 날짜 종류 저장 실패: '+e.message+'\n입력 내용은 임시저장됩니다. 확정 전에 다시 입력해주세요.');}finally{datePreferenceSaves.delete(task);draftAutoSave();}
+}
+function installDateChoice(prefix,id){
+ const f=dateFields(prefix,id);if(!f.mfg||f.mfg.dataset.choiceReady)return;f.mfg.dataset.choiceReady='1';
+ for(const type of ['mfg','exp'])f[type].addEventListener('input',()=>{if(validDateDigits(f[type].value)){rememberDateChoice(prefix,id,type);if(prefix){document.getElementById(prefix+'lot-exp-'+id).value=f[type].value.replace(/\D/g,'')+(type==='mfg'?'*':'');buildEditLot(id);}}applyDateChoice(prefix,id);});
+ applyDateChoice(prefix,id);
+}
+const datedPackInstall=packInstall;packInstall=function(prefix,id){datedPackInstall(prefix,id);installDateChoice(prefix,id);};
+const datedPackFill=packFill;packFill=function(prefix,id){datedPackFill(prefix,id);applyDateChoice(prefix,id);};
+
+// 날짜별 작성 초안: 확정 전에는 incomingRecords 및 수불부에 쓰지 않는다.
+let draftDb=null,draftDay='',draftIdentity='',draftReady=false,draftRestoring=false,draftFinal=false,confirmBusy=false;
+let draftQueue=Promise.resolve();
+function draftMessage(message,error=false){const el=document.getElementById('draftStatus');el.textContent=error?message:'';el.style.display=error?'block':'none';}
+function openDraftDb(){return new Promise((resolve,reject)=>{const req=indexedDB.open('bbang-incoming-drafts',1);req.onupgradeneeded=()=>req.result.createObjectStore('days',{keyPath:'date'});req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);req.onblocked=()=>reject(Error('다른 창을 닫고 다시 열어주세요.'));});}
+function draftRead(day){return new Promise((resolve,reject)=>{const tx=draftDb.transaction('days','readonly'),r=tx.objectStore('days').get(day);r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});}
+function draftWrite(data){return new Promise((resolve,reject)=>{const tx=draftDb.transaction('days','readwrite');tx.objectStore('days').put(data);tx.oncomplete=()=>resolve();tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error||Error('임시저장 취소'));});}
+function captureDraft(){
+ const rows=Array.from(document.querySelectorAll('#mainTbody tr')).map(tr=>{const id=tr.id.slice(4);tr.dataset.syncId||='INROW-'+crypto.randomUUID();const values={};tr.querySelectorAll('input').forEach(el=>{values[el.id.slice(0,-String(id).length-1)]={value:el.value,pending:el.dataset.pending||'0',error:el.dataset.error||''};});return {syncId:tr.dataset.syncId,values,ox:Object.fromEntries(['ss','label','pack','vehicle','cert'].map(k=>[k,getOX(k,id)])),dateError:tr.dataset.dateError||''};});
+ return {date:draftDay,syncId:draftIdentity,finalized:draftFinal,rows,nonconformity:document.getElementById('nonconformity').value,corrective:document.getElementById('corrective').value,approval:{write:getCanvasData('write'),approve:getCanvasData('approve')},updatedAt:new Date().toISOString()};
+}
+function draftAutoSave(){
+ if(!draftReady||draftRestoring||draftFinal)return draftQueue;
+ const data=captureDraft();draftMessage('임시저장 중… 창을 닫기 전에 저장 완료를 확인해주세요.');
+ const task=draftQueue.catch(()=>{}).then(()=>draftWrite(data));draftQueue=task;
+ task.then(()=>draftMessage('자동 임시저장됨 — 이 브라우저에서 이어 작성 가능 / 확정 전 재고 미반영'),e=>draftMessage('임시저장 실패: '+e.message+' — 창을 닫지 마세요.',true));return task;
+}
+async function saveDraftManually(){try{await draftAutoSave();}catch(e){alert('임시저장에 실패했습니다. 창을 닫지 마세요.');}}
+function lockConfirmedForm(){document.querySelectorAll('#mainTbody input,#mainTbody button,#nonconformity,#corrective,#confirmIncoming').forEach(el=>el.disabled=draftFinal);}
+async function showDraft(day){
+ draftRestoring=true;
+ try{
+  const saved=await draftRead(day),data=saved?.finalized?null:saved;draftDay=day;draftIdentity=data?.syncId||'INCOMING-'+crypto.randomUUID();draftFinal=false;
+  document.getElementById('mainTbody').replaceChildren();rowCount=0;
+  const draftRows=[...(data?.rows||[])];while(draftRows.length<15)draftRows.push(null);
+  for(const stored of draftRows){
+   addRow();const id=rowCount,tr=document.getElementById('row-'+id);
+   if(stored){tr.dataset.syncId=stored.syncId;for(const [key,v] of Object.entries(stored.values)){const el=document.getElementById(key+'-'+id);if(el){el.value=v.value;el.dataset.pending=v.pending;el.dataset.error=v.error||'';}}tr.dataset.dateError=stored.dateError||'';for(const [k,v] of Object.entries(stored.ox))setOX(k,id,v);onMfgInput(id);onExpInput(id);applyDateChoice('',id);packStatus(document.getElementById('pack-'+id),'',id);}
+  }
+  for(const key of ['nonconformity','corrective'])document.getElementById(key).value=data?.[key]||'';
+  for(const key of ['write','approve']){
+   clearCanvas(key);const value=data?.approval?.[key];setSlash(key,value?value==='slash':key==='write');
+   if(value&&value!=='slash')await new Promise(resolve=>{const img=new Image();img.onload=()=>{const c=document.getElementById('canvas-'+key);c.getContext('2d').drawImage(img,0,0,c.width,c.height);resolve();};img.onerror=resolve;img.src=value;});
+  }
+  lockConfirmedForm();draftMessage(draftFinal?'확정된 일지입니다. 변경은 저장내역의 수정에서 진행하세요.':data?'해당 날짜의 임시저장 내용을 불러왔습니다.':'하루치 작성 중 — 입력할 때마다 자동 임시저장됩니다.');
+ }finally{draftRestoring=false;}
+}
+function validateIncomingRows(record){
+ for(const row of record.rows){if(!row.supplier||!row.product||!INGREDIENT_DB.some(i=>i.code===row.code)||!Number.isFinite(Number(row.qty))||Number(row.qty)<=0)throw Error('원료·업체명·입고량을 모두 확인해주세요.');if(!!row.mfg===!!row.exp)throw Error(row.product+': 제조일자 또는 소비기한 하나만 입력해주세요.');if(!validDateDigits(row.mfg||row.exp))throw Error(row.product+': 날짜를 확인해주세요.');}
+}
+async function confirmIncomingRecord(record){
+ validateIncomingRows(record);if(!window._db)throw Error('확정하려면 서버에 연결해야 합니다.');
+ if(!confirm(record.date+' 하루치 '+record.rows.length+'개 항목을 확정할까요?\n확정 후에만 서버 입고내역으로 저장됩니다.'))return;
+ const ref=window._db.collection('appData').doc('incomingRecords');
+ const next=await window._db.runTransaction(async tx=>{const snap=await tx.get(ref),data=snap.exists?snap.data():{};const list=JSON.parse(data.data||'[]');if(!Array.isArray(list))throw Error('서버 입고내역 형식 오류');const found=list.find(r=>r.syncId===record.syncId);if(found)return list;const result=[record,...list];if(new Blob([JSON.stringify(result)]).size>850000)throw Error('서버 입고내역 용량이 큽니다. 확정하지 않았습니다. 초안은 보관됩니다.');tx.set(ref,{...data,data:JSON.stringify(result),updatedAt:new Date().toISOString()});return result;});
+ records=next;draftFinal=true;lockConfirmedForm();
+ try{await draftQueue.catch(()=>{});await draftWrite(captureDraft());await showDraft(draftDay);await draftAutoSave();}catch(e){draftMessage('서버 확정저장은 완료됐으나 작성 화면 초기화에 실패했습니다. 저장내역을 확인해주세요.',true);}
+ renderHistory();switchTab('history');alert('하루치 확정 및 저장 완료');
+}
+saveRecord=async function(){
+ if(confirmBusy||draftFinal)return;if(!draftReady){alert('임시저장 준비가 완료되지 않았습니다.');return;}
+ confirmBusy=true;document.getElementById('confirmIncoming').disabled=true;
+ try{await draftAutoSave();await Promise.allSettled([...datePreferenceSaves]);if(document.querySelector('#mainTbody tr[data-date-error="1"]'))throw Error('날짜 종류 저장에 실패했습니다. 해당 날짜를 다시 입력해주세요.');if(await packReady('mainTbody'))await originalSaveRecord();}
+ catch(e){alert('확정하지 못했습니다. 초안을 유지합니다.\n'+e.message);}finally{confirmBusy=false;document.getElementById('confirmIncoming').disabled=draftFinal;}
+};
+async function changeDraftDay(){
+ const day=document.getElementById('inDate').value;if(!draftReady||draftRestoring||day===draftDay)return;
+ if(!validDateDigits(day.slice(2))){document.getElementById('inDateRaw').value=draftDay.replace(/-/g,'').slice(2);onInDateInput();return;}
+ try{await draftAutoSave();await showDraft(day);}catch(e){draftMessage('날짜 전환 실패: '+e.message,true);}
+}
+startNewIncomingForm=async function(){if(!draftReady)return;await saveDraftManually();switchTab('write');document.getElementById('inDateRaw').focus();document.getElementById('inDateRaw').select();draftMessage('입고일자를 선택하면 그 날짜의 초안을 이어 작성합니다. 기존 초안은 지우지 않습니다.');};
+async function initDraft(){
+ try{draftDb=await openDraftDb();await showDraft(document.getElementById('inDate').value);draftReady=true;
+  const area=document.getElementById('page-write');for(const name of ['input','change'])area.addEventListener(name,e=>{if(e.target.id!=='inDateRaw'&&e.target.id!=='inDate')draftAutoSave();});
+  area.addEventListener('click',()=>queueMicrotask(()=>draftAutoSave()));
+  document.getElementById('inDateRaw').addEventListener('change',changeDraftDay);
+  document.addEventListener('visibilitychange',()=>{if(document.hidden)draftAutoSave();});
+  const oldConfirmSign=confirmSign;confirmSign=function(){oldConfirmSign();draftAutoSave();};
+ }catch(e){draftMessage('임시저장을 사용할 수 없습니다: '+e.message,true);document.getElementById('confirmIncoming').disabled=true;}
+}
 // ===== 실행 =====
-(async ()=>{ await loadFromFirebase(); init(); })();
+(async ()=>{ await loadFromFirebase(); init(); await initDraft(); })();
 </script>
 </body>
 </html>
