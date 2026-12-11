@@ -172,7 +172,7 @@ select.td-input{cursor:pointer;}
 <script defer src="mes-responsive.js"></script>
 </head>
 <body>
-<div class="mes-version" style="position:fixed;top:4px;right:6px;z-index:9999;pointer-events:none;background:rgba(0,0,0,0.42);color:#fff;font-size:10px;padding:2px 7px;border-radius:8px;">v1.19 · 2026.12.11</div>
+<div class="mes-version" style="position:fixed;top:4px;right:6px;z-index:9999;pointer-events:none;background:rgba(0,0,0,0.42);color:#fff;font-size:10px;padding:2px 7px;border-radius:8px;">v1.20 · 2026.12.11</div>
 
 <!-- 계산기 모달 -->
 <div class="modal-overlay" id="calcModal" onclick="closeModalOutside(event,'calcModal')">
@@ -1905,17 +1905,48 @@ const datedPackFill=packFill;packFill=function(prefix,id){datedPackFill(prefix,i
 // 날짜별 작성 초안: 확정 전에는 incomingRecords 및 수불부에 쓰지 않는다.
 let draftDb=null,draftDay='',draftIdentity='',draftReady=false,draftRestoring=false,draftFinal=false,confirmBusy=false;
 let draftQueue=Promise.resolve();
+let draftCloudRevision=0,draftCloudDirty=false;
+function sharedDraftRef(day){return window._db.collection('incomingDrafts').doc(day);}
+async function readSharedDraft(day){
+ const local=await draftRead(day);
+ if(!window._db||navigator.onLine===false)return local;
+ try{
+  const snap=await sharedDraftRef(day).get(),remote=snap.exists?snap.data():null;
+  if(!remote)return local;
+  const data=JSON.parse(remote.data),revision=Number(remote.revision)||0;
+  if(local?.cloudDirty&&Number(local.cloudRevision||0)!==revision){
+   if(remote.finalized&&remote.syncId===local.syncId)return {...data,finalized:true,cloudRevision:revision,cloudDirty:false};
+   alert('다른 기기에서 이 날짜의 초안이 변경되었습니다. 이 기기의 미전송 내용은 보존했습니다. 서버 내용을 덮어쓰지 않습니다.');return local;
+  }
+  if(local?.cloudDirty)return local;
+  const shared={...data,finalized:!!remote.finalized,cloudRevision:revision,cloudDirty:false};await draftWrite(shared);return shared;
+ }catch(e){alert('서버 초안을 불러오지 못했습니다. 이 기기의 초안을 사용합니다.\n'+e.message);return local;}
+}
+async function pushSharedDraft(){
+ if(!window._db||navigator.onLine===false)throw Error('인터넷 연결이 없어 이 기기에만 저장했습니다. 연결 후 임시저장을 다시 눌러주세요.');
+ const data=captureDraft(),expected=draftCloudRevision,ref=sharedDraftRef(data.date);
+ const revision=await window._db.runTransaction(async tx=>{
+  const snap=await tx.get(ref),remote=snap.exists?snap.data():null;
+  if(Number(remote?.revision||0)!==expected)throw Error('다른 기기에서 초안을 변경했습니다. 덮어쓰지 않았습니다. 이 기기 내용은 보존되어 있습니다.');
+  const revision=expected+1,payload={...data,cloudRevision:revision,cloudDirty:false};
+  if(new Blob([JSON.stringify(payload)]).size>850000)throw Error('초안 용량이 커서 서버에 저장하지 못했습니다.');
+  tx.set(ref,{data:JSON.stringify(payload),revision,syncId:data.syncId,finalized:false,updatedAt:new Date().toISOString()});return revision;
+ });
+ const current=captureDraft();
+ draftCloudRevision=revision;draftCloudDirty=JSON.stringify([current.rows,current.nonconformity,current.corrective,current.approval])!==JSON.stringify([data.rows,data.nonconformity,data.corrective,data.approval]);
+ await draftQueue.catch(()=>{});await draftWrite(captureDraft());
+}
 function draftMessage(message,error=false){const el=document.getElementById('draftStatus');el.textContent=error?message:'';el.style.display=error?'block':'none';}
 function openDraftDb(){return new Promise((resolve,reject)=>{const req=indexedDB.open('bbang-incoming-drafts',1);req.onupgradeneeded=()=>req.result.createObjectStore('days',{keyPath:'date'});req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);req.onblocked=()=>reject(Error('다른 창을 닫고 다시 열어주세요.'));});}
 function draftRead(day){return new Promise((resolve,reject)=>{const tx=draftDb.transaction('days','readonly'),r=tx.objectStore('days').get(day);r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});}
 function draftWrite(data){return new Promise((resolve,reject)=>{const tx=draftDb.transaction('days','readwrite');tx.objectStore('days').put(data);tx.oncomplete=()=>resolve();tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error||Error('임시저장 취소'));});}
 function captureDraft(){
  const rows=Array.from(document.querySelectorAll('#mainTbody tr')).map(tr=>{const id=tr.id.slice(4);tr.dataset.syncId||='INROW-'+crypto.randomUUID();const values={};tr.querySelectorAll('input').forEach(el=>{values[el.id.slice(0,-String(id).length-1)]={value:el.value,pending:el.dataset.pending||'0',error:el.dataset.error||''};});return {syncId:tr.dataset.syncId,values,ox:Object.fromEntries(['ss','label','pack','vehicle','cert'].map(k=>[k,getOX(k,id)])),dateError:tr.dataset.dateError||''};});
- return {date:draftDay,syncId:draftIdentity,finalized:draftFinal,rows,nonconformity:document.getElementById('nonconformity').value,corrective:document.getElementById('corrective').value,approval:{write:getCanvasData('write'),approve:getCanvasData('approve')},updatedAt:new Date().toISOString()};
+ return {date:draftDay,syncId:draftIdentity,finalized:draftFinal,cloudRevision:draftCloudRevision,cloudDirty:draftCloudDirty,rows,nonconformity:document.getElementById('nonconformity').value,corrective:document.getElementById('corrective').value,approval:{write:getCanvasData('write'),approve:getCanvasData('approve')},updatedAt:new Date().toISOString()};
 }
 function draftAutoSave(){
  if(!draftReady||draftRestoring||draftFinal)return draftQueue;
- const data=captureDraft();draftMessage('임시저장 중… 창을 닫기 전에 저장 완료를 확인해주세요.');
+ draftCloudDirty=true;const data=captureDraft();draftMessage('임시저장 중… 창을 닫기 전에 저장 완료를 확인해주세요.');
  const task=draftQueue.catch(()=>{}).then(()=>draftWrite(data));draftQueue=task;
  task.then(()=>draftMessage('자동 임시저장됨 — 이 브라우저에서 이어 작성 가능 / 확정 전 재고 미반영'),e=>draftMessage('임시저장 실패: '+e.message+' — 창을 닫지 마세요.',true));return task;
 }
@@ -1929,14 +1960,15 @@ async function saveDraftManually(){
   await draftAutoSave();
   const saved=await draftRead(day);
   if(!saved||saved.syncId!==identity)throw Error('저장된 초안을 확인하지 못했습니다.');
-  alert(day+' 임시저장되었습니다.\n같은 기기·브라우저에서 해당 입고일자를 선택하면 이어서 작성할 수 있습니다.');
+  await pushSharedDraft();
+  alert(day+' 임시저장되었습니다.\n컴퓨터·모바일에서 해당 입고일자를 선택하면 이어서 작성할 수 있습니다.');
  }catch(e){alert('임시저장하지 못했습니다. 창을 닫지 마세요.\n'+e.message);}
 }
 function lockConfirmedForm(){document.querySelectorAll('#mainTbody input,#mainTbody button,#nonconformity,#corrective,#confirmIncoming').forEach(el=>el.disabled=draftFinal);}
 async function showDraft(day){
  draftRestoring=true;
  try{
-  const saved=await draftRead(day),data=saved?.finalized?null:saved;draftDay=day;draftIdentity=data?.syncId||'INCOMING-'+crypto.randomUUID();draftFinal=false;
+  const saved=await readSharedDraft(day),data=saved?.finalized?null:saved;draftCloudRevision=Number(saved?.cloudRevision)||0;draftCloudDirty=!!data?.cloudDirty;draftDay=day;draftIdentity=data?.syncId||'INCOMING-'+crypto.randomUUID();draftFinal=false;
   document.getElementById('mainTbody').replaceChildren();rowCount=0;
   const draftRows=[...(data?.rows||[])];while(draftRows.length<15)draftRows.push(null);
   for(const stored of draftRows){
@@ -1958,8 +1990,9 @@ async function confirmIncomingRecord(record){
  validateIncomingRows(record);if(!window._db)throw Error('확정하려면 서버에 연결해야 합니다.');
  if(!confirm(record.date+' 하루치 '+record.rows.length+'개 항목을 확정할까요?\n확정 후에만 서버 입고내역으로 저장됩니다.'))return;
  const ref=window._db.collection('appData').doc('incomingRecords');
- const next=await window._db.runTransaction(async tx=>{const snap=await tx.get(ref),data=snap.exists?snap.data():{};const list=JSON.parse(data.data||'[]');if(!Array.isArray(list))throw Error('서버 입고내역 형식 오류');const found=list.find(r=>r.syncId===record.syncId);if(found)return list;const result=[record,...list];if(new Blob([JSON.stringify(result)]).size>850000)throw Error('서버 입고내역 용량이 큽니다. 확정하지 않았습니다. 초안은 보관됩니다.');tx.set(ref,{...data,data:JSON.stringify(result),updatedAt:new Date().toISOString()});return result;});
- records=next;draftFinal=true;lockConfirmedForm();
+ const cloudRef=sharedDraftRef(draftDay),expected=draftCloudRevision;
+ const next=await window._db.runTransaction(async tx=>{const snap=await tx.get(ref),cloudSnap=await tx.get(cloudRef),cloud=cloudSnap.exists?cloudSnap.data():null,data=snap.exists?snap.data():{};const list=JSON.parse(data.data||'[]');if(!Array.isArray(list))throw Error('서버 입고내역 형식 오류');const found=list.find(r=>r.syncId===record.syncId);if(found)return list;if(Number(cloud?.revision||0)!==expected)throw Error('다른 기기에서 초안을 변경했습니다. 최신 내용을 확인한 뒤 확정해주세요.');const result=[record,...list];if(new Blob([JSON.stringify(result)]).size>850000)throw Error('서버 입고내역 용량이 큽니다. 확정하지 않았습니다. 초안은 보관됩니다.');tx.set(ref,{...data,data:JSON.stringify(result),updatedAt:new Date().toISOString()});tx.set(cloudRef,{data:JSON.stringify({date:draftDay,syncId:record.syncId,finalized:true}),revision:expected+1,syncId:record.syncId,finalized:true,updatedAt:new Date().toISOString()});return result;});
+ records=next;draftFinal=true;draftCloudDirty=false;draftCloudRevision=expected+1;lockConfirmedForm();
  try{await draftQueue.catch(()=>{});await draftWrite(captureDraft());await showDraft(draftDay);await draftAutoSave();}catch(e){draftMessage('서버 확정저장은 완료됐으나 작성 화면 초기화에 실패했습니다. 저장내역을 확인해주세요.',true);}
  renderHistory();switchTab('history');alert('하루치 확정 및 저장 완료');
 }
@@ -1981,6 +2014,7 @@ async function initDraft(){
   area.addEventListener('click',()=>queueMicrotask(()=>draftAutoSave()));
   document.getElementById('inDateRaw').addEventListener('change',changeDraftDay);
   document.addEventListener('visibilitychange',()=>{if(document.hidden)draftAutoSave();});
+  window.addEventListener('online',()=>{if(draftReady&&draftCloudDirty&&!draftFinal&&!confirmBusy&&!draftRestoring)saveDraftManually();});
   const oldConfirmSign=confirmSign;confirmSign=function(){oldConfirmSign();draftAutoSave();};
  }catch(e){draftMessage('임시저장을 사용할 수 없습니다: '+e.message,true);document.getElementById('confirmIncoming').disabled=true;}
 }
