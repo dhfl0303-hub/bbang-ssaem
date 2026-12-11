@@ -172,7 +172,7 @@ select.td-input{cursor:pointer;}
 <script defer src="mes-responsive.js"></script>
 </head>
 <body>
-<div class="mes-version" style="position:fixed;top:4px;right:6px;z-index:9999;pointer-events:none;background:rgba(0,0,0,0.42);color:#fff;font-size:10px;padding:2px 7px;border-radius:8px;">v1.18 · 2026.12.10</div>
+<div class="mes-version" style="position:fixed;top:4px;right:6px;z-index:9999;pointer-events:none;background:rgba(0,0,0,0.42);color:#fff;font-size:10px;padding:2px 7px;border-radius:8px;">v1.19 · 2026.12.11</div>
 
 <!-- 계산기 모달 -->
 <div class="modal-overlay" id="calcModal" onclick="closeModalOutside(event,'calcModal')">
@@ -1919,7 +1919,19 @@ function draftAutoSave(){
  const task=draftQueue.catch(()=>{}).then(()=>draftWrite(data));draftQueue=task;
  task.then(()=>draftMessage('자동 임시저장됨 — 이 브라우저에서 이어 작성 가능 / 확정 전 재고 미반영'),e=>draftMessage('임시저장 실패: '+e.message+' — 창을 닫지 마세요.',true));return task;
 }
-async function saveDraftManually(){try{await draftAutoSave();}catch(e){alert('임시저장에 실패했습니다. 창을 닫지 마세요.');}}
+async function saveDraftManually(){
+ try{
+  if(!draftReady||!draftDb)throw Error('임시저장 준비가 완료되지 않았습니다. 잠시 후 다시 눌러주세요.');
+  if(draftRestoring)throw Error('날짜별 내용을 불러오는 중입니다. 잠시 후 다시 눌러주세요.');
+  if(draftFinal)throw Error('이미 확정된 일지입니다. 저장내역을 확인해주세요.');
+  if(document.getElementById('inDate').value!==draftDay)throw Error('입고일자 전환이 완료되지 않았습니다. 날짜를 확인해주세요.');
+  const day=draftDay,identity=draftIdentity;
+  await draftAutoSave();
+  const saved=await draftRead(day);
+  if(!saved||saved.syncId!==identity)throw Error('저장된 초안을 확인하지 못했습니다.');
+  alert(day+' 임시저장되었습니다.\n같은 기기·브라우저에서 해당 입고일자를 선택하면 이어서 작성할 수 있습니다.');
+ }catch(e){alert('임시저장하지 못했습니다. 창을 닫지 마세요.\n'+e.message);}
+}
 function lockConfirmedForm(){document.querySelectorAll('#mainTbody input,#mainTbody button,#nonconformity,#corrective,#confirmIncoming').forEach(el=>el.disabled=draftFinal);}
 async function showDraft(day){
  draftRestoring=true;
