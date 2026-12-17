@@ -196,7 +196,7 @@ html,body{height:100%;font-family:"Noto Sans KR",sans-serif;background:var(--bg)
 <script defer src="mes-responsive.js"></script>
 </head>
 <body>
-<div class="mes-version" style="position:fixed;top:4px;right:6px;z-index:9999;pointer-events:none;background:rgba(0,0,0,0.35);color:#fff;font-size:10px;padding:2px 7px;border-radius:8px;">v2.3 · 2026.09.22 10:51</div>
+<div class="mes-version" style="position:fixed;top:4px;right:6px;z-index:9999;pointer-events:none;background:rgba(0,0,0,0.35);color:#fff;font-size:10px;padding:2px 7px;border-radius:8px;">v2.5 · 2026.12.17</div>
 
 <!-- 상단바 -->
 <div class="topbar">
@@ -946,7 +946,7 @@ function selectProduct(code){
       '<span>합계</span><span>'+Number(ingSum).toLocaleString()+'g</span></div>' : '';
     const countCtrl = md ? '<div style="display:flex;align-items:center;justify-content:center;gap:8px;margin-top:8px;padding-top:8px;border-top:1px solid #eee;">' +
       '<button onclick="event.stopPropagation();changeBatchCount(\''+m+'\',-1)" style="width:28px;height:28px;border:1px solid #ccc;border-radius:6px;background:#f5f5f5;font-size:16px;cursor:pointer;">－</button>' +
-      '<span id="bcnt'+m+'" style="font-size:18px;font-weight:700;min-width:24px;text-align:center;">0</span>' +
+      '<input id="bcnt'+m+'" aria-label="배합'+m+' 배합수 0~30회" type="text" inputmode="numeric" autocomplete="off" value="0" onfocus="this.select()" onclick="event.stopPropagation();this.select()" oninput="typeBatchCount(this)" onblur="this.value=S.batchCounts[this.id.slice(4)]||0" onkeydown="if(event.key===\'Enter\'){event.preventDefault();this.blur()}" style="width:54px;height:34px;padding:2px;border:1px solid #bdd0e6;border-radius:6px;font-size:18px;font-weight:700;text-align:center;">' +
       '<button onclick="event.stopPropagation();changeBatchCount(\''+m+'\',1)" style="width:28px;height:28px;border:1px solid #ccc;border-radius:6px;background:#f5f5f5;font-size:16px;cursor:pointer;">＋</button>' +
       '</div>' +
       '<div id="bsub'+m+'" style="text-align:center;font-size:12px;color:#888;margin-top:4px;">-</div>' : '';
@@ -959,12 +959,21 @@ function selectProduct(code){
   updateSummary();
   showPage('setup');
 }
+function typeBatchCount(el){
+  const m=el.id.slice(4), old=S.batchCounts[m]||0, raw=el.value;
+  if(!/^\d*$/.test(raw)||Number(raw)>30){
+    el.value=old;el.select();el.setCustomValidity('배합수는 0~30 사이 정수로 입력하세요.');
+    el.reportValidity();el.setCustomValidity('');return;
+  }
+  changeBatchCount(m,Number(raw)-old);
+  if(!raw)el.value='';
+}
 function changeBatchCount(m,d){
   const v=(S.batchCounts[m]||0)+d;
   if(v<0||v>30)return;
   S.batchCounts[m]=v;
   const el=document.getElementById('bcnt'+m);
-  if(el) el.textContent=v;
+  if(el) el.value=v;
   const p=DB[S.product]; const md=p.batches[m];
   const subEl=document.getElementById('bsub'+m);
   if(subEl && md){
