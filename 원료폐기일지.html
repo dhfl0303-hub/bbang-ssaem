@@ -1,0 +1,226 @@
+<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>원료폐기일지</title>
+<style>*{box-sizing:border-box}body{margin:0;font:14px "Malgun Gothic",sans-serif;background:#f1f5f9;color:#16344a}header,nav{display:flex;align-items:center;gap:12px;justify-content:space-between}header{padding:16px 4%;background:#173f58;color:white}h1{margin:0;font-size:20px}main{max-width:1260px;margin:auto;padding:16px}nav{margin-bottom:14px;flex-wrap:wrap}button,input,select{font:inherit;border:1px solid #c9d6e1;border-radius:7px;padding:9px;background:white;min-width:0;color:inherit}button{cursor:pointer;font-weight:bold}button:disabled{opacity:.45;cursor:default}nav button{background:#106863;color:white}a{color:inherit}.wrap{overflow:auto;border-radius:10px;background:white;max-height:78vh}table{width:100%;border-collapse:collapse;table-layout:fixed;min-width:970px}th{background:#e2ebf3;position:sticky;top:0;padding:12px 0}td{border-bottom:1px solid #dbe4ed;padding:5px;text-align:center;overflow-wrap:anywhere}td input,td select{width:100%}td button{padding:8px;margin:2px}.red{background:#b33234;color:white}.done{color:#076654;background:#effaf6}.today{box-shadow:inset 4px 0 #14877f}#paper{display:none}p{color:#506478}
+@page{size:A4 portrait;margin:15mm 9mm 10mm}
+@media print{body{background:white;color:black}header,main{display:none}#paper{display:block}h1{text-align:center;margin-bottom:5mm}table{min-width:0;font-size:9pt}th,td{position:static;border:1px solid #333;padding:1mm;height:8mm}tr{break-inside:avoid}}
+</style>
+<style>@media screen{.wrap thead{position:sticky;top:0;z-index:5;background:#e2ebf3}.wrap th{position:static;background:#e2ebf3}#month{width:138px;text-align:center;font-weight:600}}</style>
+<header><h1>원료폐기일지</h1><small>v1.1 · 2026.12.17</small></header>
+<main><nav><a href="통합관리.html">← 통합관리</a><input id="month" type="text" inputmode="numeric" maxlength="4" placeholder="YYMM" autocomplete="off" aria-label="폐기월 네 자리, 예: 2612"><button id="pdf" disabled>월별 PDF 출력</button></nav>
+<p id="status">원료 재고를 불러오는 중입니다.</p><datalist id="list"></datalist><div class="wrap"><table><colgroup><col style="width:10%"><col style="width:20%"><col style="width:22%"><col style="width:10%"><col style="width:10%"><col style="width:17%"><col style="width:11%"></colgroup><thead><tr id="head"></tr></thead><tbody id="body"></tbody></table></div></main><div id="paper"></div>
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore-compat.js"></script>
+<script src="mes-ledger-storage.js"></script><script>
+firebase.initializeApp({
+    apiKey:"AIzaSyBv12pDBChMGliS4cElj9DaWJ2858sDfYs",
+    authDomain:"bbang-ssaem-prod.firebaseapp.com",
+    projectId:"bbang-ssaem-prod",
+    storageBucket:"bbang-ssaem-prod.firebasestorage.app",
+    messagingSenderId:"685237617449",
+    appId:"1:685237617449:web:5a3ad7e2be508f677e2d38"
+  });
+window._db = firebase.firestore();
+</script>
+<script>
+(function(){
+  var s=localStorage.getItem("mesAuth");
+  if(!s){alert("로그인이 필요합니다.");location.href="통합관리.html";return;}
+  try{window._mesSession=JSON.parse(s);}catch(e){alert("로그인이 필요합니다.");location.href="통합관리.html";}
+})();
+function _hasEditPerm(){
+  var s=window._mesSession;if(!s)return false;
+  if(s.role==="superadmin")return true;
+  return (s.permissions||[]).includes("material-ledger");
+}
+const scEsc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function scToday(){return new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Seoul'});}
+function scDate(v){
+ const d=String(v||'').replace(/[.\-\/\s]/g,'');const f=d.length===6?'20'+d:d;
+ if(!/^\d{8}$/.test(f))return '';
+ const date=new Date(f.slice(0,4)+'-'+f.slice(4,6)+'-'+f.slice(6)+'T00:00:00Z');
+ return Number.isFinite(date.getTime())&&date.toISOString().slice(0,10).replace(/-/g,'')===f?date.toISOString().slice(0,10):'';
+}
+function scDisplayDate(v){return scDate(v).replace(/-/g,'.');}
+function scArray(data,label){const v=JSON.parse(data?.data||'[]');if(!Array.isArray(v))throw Error(label+' 자료 형식을 확인할 수 없습니다. 중단합니다.');return v;}
+async function scRead(){
+ if(!window._db)throw Error('서버 연결이 필요합니다.');
+ const db=window._db,col=db.collection('appData'),map=new Map();
+ const fixed=await Promise.all(scFixed.map(id=>col.doc(id).get({source:'server'})));
+ fixed.forEach(s=>map.set(s.id,{id:s.id,exists:s.exists,data:s.exists?s.data():null}));
+ const idx=map.get('ledgerRecords_index').data;
+ const ids=(idx?.months||[]).flatMap(m=>Array.from({length:Math.max(1,Number(idx.parts?.[m]||1))},(_,i)=>'ledgerRecords_'+m+'_'+String(i+1).padStart(2,'0')));
+ await Promise.all(ids.map(async id=>{const snap=await col.doc(id).get({source:'server'});map.set(id,{id,exists:snap.exists,data:snap.exists?snap.data():null});}));
+ return [...map.values()].sort((a,b)=>a.id.localeCompare(b.id));
+}
+function scData(docs,id){return docs.find(x=>x.id===id)?.data;}
+function scLedger(docs){
+ const idx=scData(docs,'ledgerRecords_index');
+ if(!idx)return scArray(scData(docs,'ledgerRecords'),'수불부');
+ let rows=[];
+ for(const m of idx.months||[])for(let p=1;p<=Math.max(1,Number(idx.parts?.[m]||1));p++){
+  const id='ledgerRecords_'+m+'_'+String(p).padStart(2,'0');
+  if(!scData(docs,id))throw Error('수불부 조각 누락: '+id);
+  rows.push(...scArray(scData(docs,id),id));
+ }
+ if(idx.legacyMigrated!==true){
+  const seen=new Set();rows=scArray(scData(docs,'ledgerRecords'),'구 수불부').concat(rows).filter(r=>{const k=JSON.stringify(r);if(seen.has(k))return false;seen.add(k);return true;});
+ }
+ return rows;
+}
+function scCanonical(value){
+ if(Array.isArray(value))return value.map(scCanonical);
+ if(value&&typeof value==='object')return Object.keys(value).sort().reduce((out,key)=>{out[key]=scCanonical(value[key]);return out;},{});
+ return value;
+}
+function scSame(a,b){return JSON.stringify(scCanonical(a))===JSON.stringify(scCanonical(b));}
+async function scCommit(expected,writes){
+ if(writes.length>450||expected.length>450)throw Error('자료가 많아 한 번에 안전하게 처리할 수 없습니다. 차감을 중단합니다.');
+ const fresh=await scRead();if(!scSame(fresh,expected))throw Error('재고가 변경됐습니다. 새로고침 후 다시 확인하세요.');
+ const db=window._db;
+ await db.runTransaction(async tx=>{
+  const all=new Map(expected.map(x=>[x.id,x]));
+  writes.forEach(w=>{if(!all.has(w.id))all.set(w.id,{id:w.id,exists:false,data:null});});
+  const check=await Promise.all([...all.values()].map(async old=>{
+   const ref=db.collection('appData').doc(old.id),snap=await tx.get(ref);
+   if(snap.exists!==old.exists||!scSame(snap.exists?snap.data():null,old.data))throw Error('서버 자료가 변경되어 저장을 중단했습니다.\n변경 자료: '+old.id);
+   return true;
+  }));
+  for(const w of writes)tx.set(db.collection('appData').doc(w.id),w.data);
+ });
+}
+function usageLots(rows,ing,day){
+ const lots=new Map();
+ for(const r of rows){
+  if(!r.lot||!((r.code&&r.code===ing.code)||(!r.code&&r.name===ing.name)))continue;
+  const d=scDate(r.date),incoming=['init','in'].includes(r.type);
+  if(!incoming&&!['out','return','dispose'].includes(r.type))continue;
+  const a=lots.get(r.lot)||{lot:r.lot,events:[],first:'',bad:false};
+  lots.set(r.lot,a);
+  if(!d||!Number.isFinite(+r.qty)||+r.qty<0)a.bad=true;
+  if(incoming){
+   if(!a.first||d<a.first)a.first=d;
+
+  }
+  a.events.push([d,Math.round(+r.qty*1000)*(incoming?1:-1)]);
+ }
+ return [...lots.values()].map(a=>{
+  let bal=0,min=Infinity;
+  for(const [d,q] of a.events.sort((x,y)=>x[0].localeCompare(y[0]))){
+   if(d>day)min=Math.min(min,bal);bal+=q;
+  }
+  return {...a,grams:Math.min(min,bal)};
+ }).filter(a=>!a.bad&&a.first&&a.first<=day&&a.grams>0).sort((a,b)=>a.first.localeCompare(b.first));
+}
+
+const $=id=>document.getElementById(id),scFixed=['ledgerRecords','ledgerRecords_index','ingStock','ingredientDB'];
+let ledger=[],stock=[],items=[],busy=false,month=scToday().slice(0,7);
+const headings=['폐기일','원료명','LOT','현재재고(kg)','폐기량(kg)','폐기사유'];
+const cells=(values,tag='td')=>values.map(v=>'<'+tag+'>'+scEsc(v)+'</'+tag+'>').join('');
+const title=i=>i.code+' - '+i.name.replace(/\s+/g,' ');
+const matches=(s,i,l)=>s.lot===l&&(s.code?s.code===i.code:s.name===i.name);
+const grams=(arr,i,l)=>arr.filter(s=>matches(s,i,l)).reduce((n,s)=>n+Math.round(Number(s.qty)*1000),0);
+function days(){
+ const result=[];
+ for(let n=1;n<=31;n++){
+ const day=month+'-'+String(n).padStart(2,'0');
+ if(scDate(day)&&new Date(day).getUTCDay())result.push(day);}
+ return result;
+}
+function label(day){return day.slice(5).replace('-','/')+' ('+'일월화수목금토'[new Date(day).getUTCDay()]+')';}
+function history(day){return ledger.filter(r=>r.date===day&&r.type==='dispose'&&!r._disposeLogDeletedAt);}
+function values(day,r){return [label(day),r?.name,r?.lot,r?.stockBefore??'',r?.qty,r?.reason];}
+function done(tr,day,r){
+ tr.className='done';tr.innerHTML=cells(values(day,r))+'<td>완료</td>';plus(tr,day);
+}
+function plus(tr,day){
+ const b=document.createElement('button');b.textContent='＋';b.title='같은 날짜 행 추가';b.disabled=day>scToday();
+ b.onclick=()=>tr.after(edit(day));tr.lastChild.append(b);
+}
+function edit(day){
+ const tr=document.createElement('tr'),token='DISP-'+crypto.randomUUID();
+ if(day===scToday())tr.className='today';
+ tr.innerHTML=cells([label(day)])+'<td><input list="list" placeholder="코드 · 원료명"></td><td><select><option>원료 선택</option></select></td><td>—</td><td><input type="number" min=".001" step=".001" inputmode="decimal"></td><td><select><option value="">사유 선택</option><option>소비기한 경과</option><option>변질 및 오염</option><option>포장 파손</option><option>품질 이상</option><option>기타</option></select><input hidden maxlength="100" placeholder="사유 입력"></td><td><button class="red">폐기</button></td>';
+ const [item,lot,qty,reason,other,btn]=tr.querySelectorAll('input,select,button');
+ const ing=()=>items.find(i=>title(i)===item.value||i.code===item.value);
+ reason.onchange=()=>{other.hidden=reason.value!=='기타';};
+ function refresh(){
+ const prev=lot.value,i=ing();lot.replaceChildren(new Option('LOT 선택',''));
+ if(i)for(const a of usageLots(ledger,i,day))if(grams(stock,i,a.lot)>0)lot.add(new Option(a.lot,a.lot));
+ if([...lot.options].some(o=>o.value===prev)&&prev)lot.value=prev;
+ else if(lot.length>1)lot.selectedIndex=1;
+ else if(i)lot.options[0].text='재고 없음';
+ lot.onchange();}
+ lot.onchange=()=>tr.cells[3].textContent=lot.value?(grams(stock,ing(),lot.value)/1000).toFixed(3):'—';
+ item.oninput=refresh;tr.refresh=refresh;
+ btn.onclick=async()=>{
+ const i=ing(),l=lot.value,q=Number(qty.value),g=Math.round(q*1000),why=other.hidden?reason.value:other.value.trim();
+ if(busy||!_hasEditPerm())return;
+ if(!i||!l||!why||/[<>]/.test(why)||!Number.isSafeInteger(g)||g<=0||q!==g/1000)return alert('원료, LOT, 폐기량(0.001kg 단위), 사유를 확인하세요.');
+ if(!confirm([day,i.name,l,q+' kg · '+why,'이 건만 폐기하고 재고에서 차감할까요?'].join('\n')))return;
+ busy=true;document.querySelector('main').inert=true;
+ try{const r=await commit(day,i,l,g,why,token,Number(tr.cells[3].textContent));done(tr,day,r);tr.refresh=null;
+ for(const row of $('body').rows)row.refresh?.();alert('폐기 완료');}
+ catch(e){alert(e.message);}finally{busy=false;document.querySelector('main').inert=false;}
+ };
+ plus(tr,day);if(day>scToday())tr.querySelectorAll('input,select,button').forEach(x=>x.disabled=true);
+ return tr;
+}
+async function commit(day,i,l,g,reason,token,shown){
+ const docs=await scRead(),rows=scLedger(docs),arr=scArray(scData(docs,'ingStock'),'원료재고');
+ if(rows.some(r=>r.processId===token))throw Error('이미 처리한 건입니다. 새로고침하세요.');
+ if(!scArray(scData(docs,'ingredientDB'),'원료').some(x=>x.code===i.code&&x.name===i.name))throw Error('원료 정보가 변경되었습니다.');
+ const a=usageLots(rows,i,day).find(x=>x.lot===l),before=grams(arr,i,l);
+ if(!a||a.grams<g||before<g||!Number.isSafeInteger(before)||day>scToday())throw Error('재고가 부족하거나 입고 전 날짜입니다.');
+ if(before/1000!==shown)throw Error('재고가 변경됐습니다. 새로고침 후 다시 확인하세요.');
+ let left=g;
+ for(const x of arr.filter(x=>matches(x,i,l))){
+ const n=Math.round(Number(x.qty)*1000);if(n<=0)continue;
+ const take=Math.min(n,left);x.qty=(n-take)/1000;left-=take;if(!left)break;}
+ if(left)throw Error('재고를 확인하세요.');
+ const r={type:'dispose',source:'materialDisposal',date:day,name:i.name,code:i.code,lot:l,qty:g/1000,stockBefore:before/1000,reason,processId:token,syncId:token};
+ rows.push(r);const writes=[];
+ await MESLedgerStore.stage({set:(ref,data)=>writes.push({id:ref.id,data})},window._db,rows);
+ writes.push({id:'ingStock',data:{data:JSON.stringify(arr),updatedAt:new Date().toISOString()}});
+ await scCommit(docs,writes);ledger=rows;stock=arr;
+ try{localStorage.removeItem('ledgerRecords');localStorage.removeItem('currentIngStock');}catch{}
+ return r;
+}
+function render(){
+ $('body').replaceChildren();
+ for(const day of days()){
+ const group=history(day);
+ if(!group.length)$('body').append(edit(day));
+ for(const r of group)done($('body').insertRow(),day,r);
+ }}
+function paper(){
+ const rows=days().flatMap(day=>{const group=history(day);return (group.length?group:[null]).map(r=>'<tr>'+cells(values(day,r))+'</tr>');});
+ $('paper').innerHTML='<h1>'+scEsc(month)+' 원료폐기일지</h1><table><colgroup><col width="13%"><col width="20%"><col width="24%"><col width="13%"><col width="12%"><col width="18%"></colgroup><thead><tr>'+cells(headings,'th')+'</tr></thead><tbody>'+rows.join('')+'</tbody></table>';
+}
+async function start(){
+ if(!_hasEditPerm())throw Error('원료수불부 수정 권한이 필요합니다.');
+ const docs=await scRead();ledger=scLedger(docs);stock=scArray(scData(docs,'ingStock'),'재고');items=scArray(scData(docs,'ingredientDB'),'원료');
+ $('list').replaceChildren(...items.map(i=>new Option(title(i),title(i))));
+ $('head').innerHTML=cells([...headings,'처리'],'th');
+ const field=$('month'),showMonth=()=>{field.value=month.replace('-','년 ')+'월';};
+ showMonth();
+ field.onfocus=()=>{field.value=month.slice(2).replace('-','');field.select();};
+ field.onclick=()=>field.select();
+ field.onblur=showMonth;
+ field.onkeydown=e=>{if(e.key==='Escape'||e.key==='Enter')field.blur();};
+ field.oninput=()=>{
+  const v=field.value.replace(/\D/g,'').slice(0,4);field.value=v;
+  if(v.length!==4)return;
+  const next='20'+v.slice(0,2)+'-'+v.slice(2);
+  if(!scDate(next+'-01')){alert('월은 01부터 12까지 입력해주세요.');field.blur();showMonth();return;}
+  if(next!==month){
+   const dirty=[...$('body').querySelectorAll('input,select')].some(x=>x.tagName==='SELECT'?x.selectedIndex>0:!!x.value);
+   if(!dirty||confirm('미확정 입력은 저장되지 않습니다. 월을 변경할까요?')){
+    month=next;render();document.querySelector('.wrap').scrollTop=0;
+   }
+  }
+  field.blur();showMonth();
+ };
+ $('status').textContent='월~토 · 폐기 버튼을 누른 행만 확정됩니다. 완료 행의 재고는 폐기 직전 수량입니다.';
+ render();$('pdf').disabled=false;$('pdf').onclick=()=>{paper();window.print();};window.onbeforeprint=paper;
+}
+if(window._mesSession)start().catch(e=>$('status').textContent=e.message);
+</script></html>
