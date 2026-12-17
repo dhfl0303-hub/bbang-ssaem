@@ -82,7 +82,7 @@ tr:hover td{background:var(--bg);}
 <script defer src="mes-responsive.js"></script>
 </head>
 <body>
-<div class="mes-version" style="position:fixed;top:4px;right:6px;z-index:9999;pointer-events:none;background:rgba(0,0,0,0.35);color:#fff;font-size:10px;padding:2px 7px;border-radius:8px;">v1.14 · 2026.12.17</div>
+<div class="mes-version" style="position:fixed;top:4px;right:6px;z-index:9999;pointer-events:none;background:rgba(0,0,0,0.35);color:#fff;font-size:10px;padding:2px 7px;border-radius:8px;">v1.15 · 2026.12.17</div>
 <div class="topbar">
   <button class="topbar-back" onclick="location.href='통합관리.html'">← 통합관리</button>
   <div class="topbar-title">📒 원료수불부</div>
@@ -1394,6 +1394,28 @@ function scLock(on){scBusy=on;document.querySelectorAll('#scResetModal button,#s
 function scLocalBackup(){const out={};for(let i=0;i<localStorage.length;i++){const k=localStorage.key(i);if(scLocalMatch(k))out[k]=localStorage.getItem(k);}return out;}
 function scSourceId(rec,ri,row,ii){return row.syncId||((rec.syncId||('INCOMING-LEGACY-'+(rec.id||rec.date||ri)))+'-ROW-'+String(ii+1).padStart(3,'0'));}
 function scArray(data,label){const v=JSON.parse(data?.data||'[]');if(!Array.isArray(v))throw Error(label+' 자료 형식을 확인할 수 없습니다. 중단합니다.');return v;}
+async function scReadOpening(){
+ if(!window._db)throw Error('서버 연결이 필요합니다.');
+ const col=window._db.collection('appData');
+ async function read(id){
+  const snap=await col.doc(id).get({source:'server'});
+  return {id,exists:snap.exists,data:snap.exists?snap.data():null};
+ }
+ const index=await read('ledgerRecords_index'),idx=index.data;
+ const ids=['ingStock','materialResetMeta'];
+ if(idx?.legacyMigrated!==true)ids.push('ledgerRecords');
+ if(idx){
+  if(!Array.isArray(idx.months)||new Set(idx.months).size!==idx.months.length)throw Error('수불부 월 목록 오류');
+  for(const month of idx.months){
+   const count=Number(idx.parts?.[month]??1);
+   if(!/^\d{6}$/.test(month)||!Number.isInteger(count)||count<1||count>450)throw Error('수불부 월별 자료 오류');
+   for(let p=1;p<=count;p++)ids.push('ledgerRecords_'+month+'_'+String(p).padStart(2,'0'));
+  }
+ }
+ const docs=[index,...await Promise.all(ids.map(read))];
+ scLedger(docs);
+ return docs;
+}
 async function scRead(){
  if(!window._db)throw Error('서버 연결이 필요합니다.');
  const db=window._db,col=db.collection('appData'),map=new Map();
@@ -1434,7 +1456,7 @@ function scChangedDocs(before,after){
 }
 async function scBackup(docs,kind){
  const id='materialBackup_'+Date.now()+'_'+crypto.randomUUID();
- const text=JSON.stringify({schemaVersion:1,kind,createdAt:new Date().toISOString(),documents:docs,localCache:scLocalBackup()});
+ const text=JSON.stringify({schemaVersion:1,kind,createdAt:new Date().toISOString(),documents:docs,localCache:kind==='opening-stock-save'?{}:scLocalBackup()});
  const chunks=[];for(let i=0;i<text.length;i+=160000)chunks.push(text.slice(i,i+160000));
  const ref=window._db.collection('appData').doc(id);
  await ref.set({kind,status:'writing',parts:chunks.length,createdAt:new Date().toISOString()});
@@ -1450,9 +1472,11 @@ async function scBackup(docs,kind){
  document.getElementById('scStatus').innerHTML='백업 완료: '+scEsc(id)+' · <a download="'+id+'.json" href="'+window._scBackupURL+'">백업 파일 다운로드</a>';
  return id;
 }
-async function scCommit(expected,writes){
+async function scCommit(expected,writes,opening=false){
  if(writes.length>450||expected.length>450)throw Error('자료가 많아 한 번에 안전하게 처리할 수 없습니다. 백업만 유지하며 초기화는 중단합니다.');
- const fresh=await scRead();if(!scSame(fresh,expected))throw Error('백업 이후 서버 자료가 변경되어 중단했습니다. 다른 MES 창의 동기화를 멈추고 다시 확인해주세요.\n변경 자료: '+scChangedDocs(expected,fresh));
+ if(!opening){
+  const fresh=await scRead();if(!scSame(fresh,expected))throw Error('백업 이후 서버 자료가 변경되어 중단했습니다. 다른 MES 창의 동기화를 멈추고 다시 확인해주세요.\n변경 자료: '+scChangedDocs(expected,fresh));
+ }
  const db=window._db;
  await db.runTransaction(async tx=>{
   const all=new Map(expected.map(x=>[x.id,x]));
@@ -1525,7 +1549,7 @@ async function scReset(){
 async function scOpenStock(){
  if(scBusy||!scAllowed())return;
  try{
-  scLock(true);const docs=await scRead(),rows=scLedger(docs);
+  scLock(true);const docs=await scReadOpening(),rows=scLedger(docs);
   scOpening=docs;scRows=[];
   document.getElementById('scBasis').value=scDisplayDate(scData(docs,'materialResetMeta')?.basisDate||rows[0]?.date||scToday());
   document.getElementById('scIngredients').replaceChildren();
@@ -1653,7 +1677,7 @@ async function scSave(){
  if(!confirm(date+' 기준 '+scRows.length+'개 LOT / '+scRows.reduce((s,r)=>s+Number(r.qty),0).toFixed(3)+'kg을 추가할까요?\n기존 입출고는 유지되며 위 수량만 더해집니다. 이미 등록한 수량을 다시 입력하지 않았는지 확인해주세요.'))return;
  scLock(true);
  try{
-  const docs=await scRead();if(!scSame(docs,scOpening))throw Error('서버 자료가 바뀌었습니다. 창을 닫고 다시 확인해주세요. 입력목록은 현재 화면에 남아 있습니다.');
+  const docs=await scReadOpening();if(!scSame(docs,scOpening))throw Error('서버 자료가 바뀌었습니다. 창을 닫고 다시 확인해주세요. 입력목록은 현재 화면에 남아 있습니다.');
   const backup=await scBackup(docs,'opening-stock-save'),now=new Date().toISOString();
   const additions=scRows.map((r,i)=>({...r,date,processId:backup+'-'+i}));
   const {rows,stock}=scAppendOpening(scLedger(docs),scArray(scData(docs,'ingStock'),'원료재고'),additions);
@@ -1662,7 +1686,8 @@ async function scSave(){
   await MESLedgerStore.stage({set:(ref,data)=>writes.push({id:ref.id,data})},window._db,rows);
   writes.push({id:'ingStock',data:{data:JSON.stringify(stock),updatedAt:now}});
   if(new Blob([JSON.stringify(stock)]).size>700000)throw Error('재고 자료 용량이 커 저장을 중단합니다.');
-  await scCommit(docs,writes);
+  const changed=writes.filter(w=>!w.id.startsWith('ledgerRecords_')||w.id==='ledgerRecords_index'||scData(docs,w.id)?.data!==w.data.data);
+  await scCommit(docs,changed,true);
   ledgerRecords=rows;ingStock=stock;localStorage.removeItem('ledgerRecords');localStorage.removeItem('currentIngStock');
   scRows=[];scOpening=null;closeModal('scStockModal');renderLedger();alert('누락 기초재고 '+additions.length+'개 LOT 추가 완료\n기존 입출고 기록은 유지되었습니다.');
  }catch(e){console.error(e);alert('저장을 완료하지 못했습니다. 입력목록을 유지합니다.\n'+e.message);}
