@@ -1,0 +1,220 @@
+<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>개발TEST 원료사용일지</title>
+<style>*{box-sizing:border-box}body{margin:0;background:#f1f5f9;color:#193047;font:15px/1.6 "Malgun Gothic",sans-serif}header,button{background:#2154a0;color:white}header{padding:14px 4%;display:flex;align-items:center;justify-content:space-between;gap:6px}h1{font-size:clamp(16px,4vw,22px);margin:0}small{font-size:11px;white-space:nowrap}main{max-width:800px;margin:18px auto;padding:0 12px}fieldset,section{border:1px solid #d8e1ed;background:white;border-radius:12px;padding:18px;margin:14px 0;min-width:0}fieldset{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,270px),1fr));gap:14px}label{font-weight:bold;min-width:0}input,select,button{display:block;width:100%;border:1px solid #cbd5e1;padding:11px;border-radius:7px;font:inherit;margin-top:5px;min-width:0}button{cursor:pointer;font-weight:bold}button:disabled{opacity:.5}.wide{grid-column:1/-1}p{border-top:1px solid #ddd;padding-top:10px;overflow-wrap:anywhere}a{color:#2154a0}</style>
+<header><h1 id="useTitle">개발TEST 원료사용일지</h1><small>v1.1 · 2026.12.17</small></header>
+<main><a href="통합관리.html">← 통합관리</a>
+<style>
+main{max-width:960px}fieldset{display:block}label{display:block;margin-bottom:10px}.row{display:grid;grid-template-columns:26px 1fr 1.45fr .55fr;gap:7px;align-items:center;margin:5px 0}.row>*{margin:0;font-size:14px;padding:9px 5px}.row b{text-align:center;color:#526583}.actions{display:flex;gap:10px}.soft{background:#edf4ff;color:#2154a0}.head{background:#eef3fa;font-weight:bold}summary{cursor:pointer;font-weight:bold}details{border-top:1px solid #dde4ec;padding:10px 0}input,select{background:white;color:#193047}
+@media(max-width:600px){.row{grid-template-columns:24px 1fr 90px;border-bottom:1px solid #ddd;padding:6px 0}.row select{grid-column:2/4;grid-row:2}.head{display:none}fieldset{padding:10px}}
+</style>
+<fieldset id="form" disabled>
+<label>제품명<input id="product" maxlength="120" autocomplete="off"></label>
+<label>사용일<input id="day" inputmode="numeric" placeholder="YYMMDD" onfocus="this.value=this.value.replace(/\D/g,'').slice(-6);this.select()" oninput="formatDay()" onblur="formatDay()"></label>
+<datalist id="items"></datalist>
+<div class="row head"><b>#</b><span>원료명 · 코드</span><span>LOT · 사용 가능 재고</span><span>사용량(kg)</span></div>
+<div id="rows"></div>
+<button class="soft" onclick="add()">＋ 행 추가</button>
+<div class="actions"><button style="background:#c83238" onclick="save(false)">임시저장</button><button style="background:#087a54" onclick="save(true)">사용확정</button></div>
+</fieldset>
+<section><strong>임시저장 목록</strong><div id="drafts"></div></section>
+<section><strong>저장내역</strong><div id="history">불러오는 중…</div></section></main>
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore-compat.js"></script>
+<script src="mes-ledger-storage.js"></script><script>
+firebase.initializeApp({
+    apiKey:"AIzaSyBv12pDBChMGliS4cElj9DaWJ2858sDfYs",
+    authDomain:"bbang-ssaem-prod.firebaseapp.com",
+    projectId:"bbang-ssaem-prod",
+    storageBucket:"bbang-ssaem-prod.firebasestorage.app",
+    messagingSenderId:"685237617449",
+    appId:"1:685237617449:web:5a3ad7e2be508f677e2d38"
+  });
+window._db = firebase.firestore();
+</script>
+<script>
+(function(){
+  var s=localStorage.getItem("mesAuth");
+  if(!s){alert("로그인이 필요합니다.");location.href="통합관리.html";return;}
+  try{window._mesSession=JSON.parse(s);}catch(e){alert("로그인이 필요합니다.");location.href="통합관리.html";}
+})();
+function _hasEditPerm(){
+  var s=window._mesSession;if(!s)return false;
+  if(s.role==="superadmin")return true;
+  return (s.permissions||[]).includes("material-ledger");
+}
+const scEsc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function scToday(){return new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Seoul'});}
+function scDate(v){
+ const d=String(v||'').replace(/[.\-\/\s]/g,'');const f=d.length===6?'20'+d:d;
+ if(!/^\d{8}$/.test(f))return '';
+ const date=new Date(f.slice(0,4)+'-'+f.slice(4,6)+'-'+f.slice(6)+'T00:00:00Z');
+ return Number.isFinite(date.getTime())&&date.toISOString().slice(0,10).replace(/-/g,'')===f?date.toISOString().slice(0,10):'';
+}
+function scDisplayDate(v){return scDate(v).replace(/-/g,'.');}
+function scArray(data,label){const v=JSON.parse(data?.data||'[]');if(!Array.isArray(v))throw Error(label+' 자료 형식을 확인할 수 없습니다. 중단합니다.');return v;}
+async function scRead(){
+ if(!window._db)throw Error('서버 연결이 필요합니다.');
+ const db=window._db,col=db.collection('appData'),map=new Map();
+ const fixed=await Promise.all(scFixed.map(id=>col.doc(id).get({source:'server'})));
+ fixed.forEach(s=>map.set(s.id,{id:s.id,exists:s.exists,data:s.exists?s.data():null}));
+ const idx=map.get('ledgerRecords_index').data;
+ const ids=(idx?.months||[]).flatMap(m=>Array.from({length:Math.max(1,Number(idx.parts?.[m]||1))},(_,i)=>'ledgerRecords_'+m+'_'+String(i+1).padStart(2,'0')));
+ await Promise.all(ids.map(async id=>{const snap=await col.doc(id).get({source:'server'});map.set(id,{id,exists:snap.exists,data:snap.exists?snap.data():null});}));
+ return [...map.values()].sort((a,b)=>a.id.localeCompare(b.id));
+}
+function scData(docs,id){return docs.find(x=>x.id===id)?.data;}
+function scLedger(docs){
+ const idx=scData(docs,'ledgerRecords_index');
+ if(!idx)return scArray(scData(docs,'ledgerRecords'),'수불부');
+ let rows=[];
+ for(const m of idx.months||[])for(let p=1;p<=Math.max(1,Number(idx.parts?.[m]||1));p++){
+  const id='ledgerRecords_'+m+'_'+String(p).padStart(2,'0');
+  if(!scData(docs,id))throw Error('수불부 조각 누락: '+id);
+  rows.push(...scArray(scData(docs,id),id));
+ }
+ if(idx.legacyMigrated!==true){
+  const seen=new Set();rows=scArray(scData(docs,'ledgerRecords'),'구 수불부').concat(rows).filter(r=>{const k=JSON.stringify(r);if(seen.has(k))return false;seen.add(k);return true;});
+ }
+ return rows;
+}
+function scCanonical(value){
+ if(Array.isArray(value))return value.map(scCanonical);
+ if(value&&typeof value==='object')return Object.keys(value).sort().reduce((out,key)=>{out[key]=scCanonical(value[key]);return out;},{});
+ return value;
+}
+function scSame(a,b){return JSON.stringify(scCanonical(a))===JSON.stringify(scCanonical(b));}
+async function scCommit(expected,writes){
+ if(writes.length>450||expected.length>450)throw Error('자료가 많아 한 번에 안전하게 처리할 수 없습니다. 차감을 중단합니다.');
+ const fresh=await scRead();if(!scSame(fresh,expected))throw Error('재고가 변경됐습니다. 새로고침 후 다시 확인하세요.');
+ const db=window._db;
+ await db.runTransaction(async tx=>{
+  const all=new Map(expected.map(x=>[x.id,x]));
+  writes.forEach(w=>{if(!all.has(w.id))all.set(w.id,{id:w.id,exists:false,data:null});});
+  const check=await Promise.all([...all.values()].map(async old=>{
+   const ref=db.collection('appData').doc(old.id),snap=await tx.get(ref);
+   if(snap.exists!==old.exists||!scSame(snap.exists?snap.data():null,old.data))throw Error('서버 자료가 변경되어 저장을 중단했습니다.\n변경 자료: '+old.id);
+   return true;
+  }));
+  for(const w of writes)tx.set(db.collection('appData').doc(w.id),w.data);
+ });
+}
+function usageLots(rows,ing,day){
+ const lots=new Map();
+ for(const r of rows){
+  if(!r.lot||!((r.code&&r.code===ing.code)||(!r.code&&r.name===ing.name)))continue;
+  const d=scDate(r.date),incoming=['init','in'].includes(r.type);
+  if(!incoming&&!['out','return','dispose'].includes(r.type))continue;
+  const a=lots.get(r.lot)||{lot:r.lot,events:[],first:'',bad:false};
+  lots.set(r.lot,a);
+  if(!d||!Number.isFinite(+r.qty)||+r.qty<0)a.bad=true;
+  if(incoming){
+   if(!a.first||d<a.first)a.first=d;
+   const exp=r.exp||(!r.mfg&&r.dateType!=='mfg'&&r.lot.split('-').length===3?r.lot.split('-')[2]:'');
+   if(exp&&!String(exp).endsWith('*')&&(!scDate(exp)||scDate(exp)<day))a.bad=true;
+  }
+  a.events.push([d,Math.round(+r.qty*1000)*(incoming?1:-1)]);
+ }
+ return [...lots.values()].map(a=>{
+  let bal=0,min=Infinity;
+  for(const [d,q] of a.events.sort((x,y)=>x[0].localeCompare(y[0]))){
+   if(d>day)min=Math.min(min,bal);bal+=q;
+  }
+  return {...a,grams:Math.min(min,bal)};
+ }).filter(a=>!a.bad&&a.first&&a.first<=day&&a.grams>0).sort((a,b)=>a.first.localeCompare(b.first));
+}
+
+const $=id=>document.getElementById(id),kind=document.title,key='devTestDrafts';
+const scFixed=['ledgerRecords','ledgerRecords_index','ingStock','ingredientDB',key];
+let items=[],ledger=[],drafts=[],id,rev,busy=false;
+const date=()=>scDate($('day').value.replace(/\D/g,''));
+const title=i=>i.code+' - '+i.name.replace(/\s+/g,' ');
+const ingredient=v=>items.find(i=>title(i)===v||i.code===v);
+function formatDay(){
+ const el=$('day'),v=el.value.replace(/\D/g,'');
+ const d=scDate(v);el.value=d?d.replace('-','년 ').replace('-','월 ')+'일':v.slice(0,6);
+ if(d)for(const row of $('rows').children)fill(row,row.querySelector('select').value);
+}
+function fill(row,prev=''){
+ const i=ingredient(row.children[1].value),sel=row.children[2];
+ sel.replaceChildren(new Option(i?'LOT 선택':'원료 선택',''));
+ const lots=i&&date()?usageLots(ledger,i,date()):[];
+ for(const a of lots)sel.add(new Option(a.lot+' · '+a.grams/1000+' kg',a.lot));
+ if(prev&&!lots.some(a=>a.lot===prev))sel.add(new Option(prev+' · 사용 불가',prev));
+ sel.value=prev||lots[0]?.lot||'';
+ if(i&&!lots.length&&!prev)sel.options[0].text='사용 가능한 재고 없음';
+}
+function add(r={}){
+ const row=document.createElement('div');row.className='row';
+ row.innerHTML='<b>'+($('rows').children.length+1)+'</b><input list="items" placeholder="원료명 · 코드" autocomplete="off"><select></select><input type="number" min=".001" step=".001" inputmode="decimal" placeholder="kg">';
+ row.children[1].value=r.item||'';row.children[3].value=r.qty||'';
+ row.children[1].oninput=()=>fill(row);$('rows').append(row);fill(row,r.lot);
+}
+function openForm(d={}){
+ id=d.id||crypto.randomUUID();rev=d.rev||0;$('product').value=d.product||'';
+ $('rows').replaceChildren();$('day').value=d.date||scToday();formatDay();
+ for(let n=0;n<Math.max(10,d.rows?.length||0);n++)add(d.rows?.[n]);
+}
+function display(){
+ $('drafts').replaceChildren();
+ for(const d of drafts){
+ const b=document.createElement('button');b.className='soft';b.textContent=d.date+' · '+(d.product||'제품명 미입력')+' · 이어 작성';
+ b.onclick=()=>{if(!busy&&confirm('현재 화면을 선택한 초안으로 바꿀까요? 저장하지 않은 입력은 사라집니다.')){openForm(d);window.scrollTo(0,0);}};$('drafts').append(b);}
+ if(!drafts.length)$('drafts').textContent='임시저장된 일지가 없습니다.';
+ const groups=new Map();
+ for(const r of ledger.filter(r=>r.usageKind===kind).sort((a,b)=>b.date.localeCompare(a.date))){
+ const k=r.usageId||r.processId;if(!groups.has(k))groups.set(k,[]);groups.get(k).push(r);}
+ $('history').innerHTML=[...groups.values()].map(g=>'<details><summary>'+scEsc(g[0].date+' · '+(g[0].usageProduct||g[0].note||kind)+' · '+g.length+'건')+'</summary>'+g.map(r=>'<div>'+scEsc(r.name+' · '+r.lot+' · '+r.qty+' kg')+'</div>').join('')+'</details>').join('')||'확정된 일지가 없습니다.';
+}
+function deduct(d,rows,stock,db){
+ d.rows.forEach((r,n)=>{
+ if(!r.item&&!r.qty&&!r.lot)return;
+ const i=db.find(x=>title(x)===r.item||x.code===r.item),q=Number(r.qty),g=Math.round(q*1000);
+ const fail=m=>{throw Error((n+1)+'행 '+r.item+' : '+m);};
+ if(!i||!r.lot||!Number.isSafeInteger(g)||g<=0||q!==g/1000)fail('원료, LOT, 사용량(0.001kg 단위)을 확인하세요.');
+ const a=usageLots(rows,i,d.date).find(x=>x.lot===r.lot);
+ if(!a||a.grams<g)fail('재고 부족 또는 사용일·소비기한 오류');
+ let left=g;
+ for(const s of stock.filter(s=>s.lot===r.lot&&(s.code?s.code===i.code:s.name===i.name))){
+ const available=Math.round(Number(s.qty)*1000);if(!Number.isSafeInteger(available)||available<=0)continue;
+ const take=Math.min(left,available);s.qty=(available-take)/1000;left-=take;if(!left)break;}
+ if(left)fail('서버 재고 부족');
+ const token=d.id+'-'+n;
+ rows.push({type:'out',date:d.date,code:i.code,name:i.name,lot:r.lot,qty:q,usageId:d.id,usageProduct:d.product,usageKind:kind,note:d.product,batchLot:kind,processId:token,syncId:token});
+ });
+}
+async function save(final){
+ if(busy||!_hasEditPerm())return;
+ const d={id,rev:rev+1,product:$('product').value.trim(),date:date(),rows:[...$('rows').children].map(({children:c})=>({item:c[1].value.trim(),lot:c[2].value,qty:c[3].value}))};
+ if(!d.date||d.date>scToday())return alert('사용일을 확인하세요.');
+ const count=d.rows.filter(r=>r.item||r.qty||r.lot).length;
+ if(final&&(!d.product||!count))return alert('제품명과 사용 원료를 입력하세요.');
+ if(final&&!confirm(d.product+' · '+count+'행을 사용확정하고 재고를 차감할까요?'))return;
+ busy=true;$('form').disabled=true;
+ try{
+ const docs=await scRead(),rows=scLedger(docs),list=scArray(scData(docs,key),'초안'),old=list.find(x=>x.id===id);
+ if(rows.some(r=>r.usageId===id)||(old?.rev||0)!==rev)throw Error('이미 확정했거나 다른 기기에서 수정한 일지입니다. 새로고침 후 확인하세요.');
+ const next=list.filter(x=>x.id!==id),writes=[];
+ if(!final)next.unshift(d);
+ const write=(id,val)=>{const data=JSON.stringify(val);if(new Blob([data]).size>850000)throw Error('저장 용량을 확인하세요.');writes.push({id,data:{data,updatedAt:new Date().toISOString()}});};
+ write(key,next);
+ if(final){
+ const stock=scArray(scData(docs,'ingStock'),'재고');
+ deduct(d,rows,stock,scArray(scData(docs,'ingredientDB'),'원료'));
+ await MESLedgerStore.stage({set:(ref,data)=>writes.push({id:ref.id,data})},window._db,rows);
+ write('ingStock',stock);
+ }
+ await scCommit(docs,writes);
+ ledger=rows;drafts=next;rev=d.rev;
+ if(final){try{localStorage.removeItem('ledgerRecords');localStorage.removeItem('currentIngStock');}catch{}openForm();}
+ display();alert(final?'사용확정 및 재고 차감 완료':'임시저장되었습니다. 재고는 차감되지 않았습니다.');
+ }catch(e){alert(e.message);}finally{busy=false;$('form').disabled=false;}
+}
+async function start(){
+ if(!_hasEditPerm())return alert('원료수불부 수정 권한이 필요합니다.');
+ try{
+ const docs=await scRead();items=scArray(scData(docs,'ingredientDB'),'원료');ledger=scLedger(docs);drafts=scArray(scData(docs,key),'초안');
+ $('items').replaceChildren(...items.map(i=>new Option(title(i),title(i))));
+ openForm();display();$('form').disabled=false;
+ }catch(e){$('history').textContent=e.message;alert(e.message);}
+}
+if(window._mesSession)start();
+</script></html>
