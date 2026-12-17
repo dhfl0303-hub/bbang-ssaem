@@ -82,7 +82,7 @@ tr:hover td{background:var(--bg);}
 <script defer src="mes-responsive.js"></script>
 </head>
 <body>
-<div class="mes-version" style="position:fixed;top:4px;right:6px;z-index:9999;pointer-events:none;background:rgba(0,0,0,0.35);color:#fff;font-size:10px;padding:2px 7px;border-radius:8px;">v1.13 · 2026.12.17</div>
+<div class="mes-version" style="position:fixed;top:4px;right:6px;z-index:9999;pointer-events:none;background:rgba(0,0,0,0.35);color:#fff;font-size:10px;padding:2px 7px;border-radius:8px;">v1.14 · 2026.12.17</div>
 <div class="topbar">
   <button class="topbar-back" onclick="location.href='통합관리.html'">← 통합관리</button>
   <div class="topbar-title">📒 원료수불부</div>
@@ -103,8 +103,7 @@ tr:hover td{background:var(--bg);}
     </select>
     <button class="btn btn-danger" onclick="scOpenReset()">전체 초기화</button>
     <button class="btn btn-primary" onclick="scOpenStock()">기초재고 등록</button>
-    <button class="btn btn-primary" onclick="usageOpen(this.textContent)">개발TEST 원료사용일지</button>
-    <button class="btn btn-primary" onclick="usageOpen(this.textContent)">공정중 원료사용일지</button>
+    <button class="btn btn-outline" onclick="showOpeningHistory()">기초재고 등록이력</button>
     <button class="btn btn-success" onclick="imOpen(false)">신규 원료 등록</button>
     <button class="btn btn-outline" onclick="imOpen(true)">기존 원료 삭제</button>
     <button class="btn btn-outline" onclick="printLedger()">🖨️ 출력</button>
@@ -186,17 +185,11 @@ tr:hover td{background:var(--bg);}
  </div></div>
 <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore-compat.js"></script>
-<dialog id="useDialog" style="margin:auto;border:0;border-radius:14px;width:min(94vw,530px);padding:20px;color:#183653" oncancel="if(scBusy)event.preventDefault()">
-<fieldset id="useFields" style="border:0;display:grid;gap:10px;min-width:0">
-<h3 id="useTitle"></h3>
-<label>사용일<input class="form-input" type="date" id="useDay" onchange="usageRefresh()"></label>
-<label>원료코드 · 원료명<input class="form-input" id="useItem" list="useList" oninput="usageRefresh()" autocomplete="off"></label><datalist id="useList"></datalist>
-<label>LOT (입고순)<select class="form-input" id="useLot"></select></label>
-<label>사용량 (kg)<input class="form-input" id="useQty" type="number" min="0.001" step="0.001"></label>
-<label>사용 목적 · 비고<input class="form-input" id="useNote" maxlength="150"></label>
-<div><button class="btn btn-outline" onclick="usageEl('Dialog').close()">닫기</button> <button class="btn btn-primary" onclick="usageSave()">저장 및 차감</button></div>
-<strong>선택일 사용 내역</strong><div id="useHistory" style="max-height:22vh;overflow:auto;font-size:13px;line-height:2"></div>
-</fieldset></dialog>
+<dialog id="openingDialog" style="margin:auto;padding:18px;width:min(96vw,1050px);border:none;border-radius:12px;color:#173751">
+<div style="display:flex;justify-content:space-between;align-items:center"><strong>기초재고 등록이력</strong><button class="btn btn-outline" onclick="document.getElementById('openingDialog').close()">닫기</button></div>
+<div style="overflow:auto;max-height:68vh;margin-top:12px"><table style="width:100%;text-align:center;font-size:13px;border-collapse:collapse">
+<thead style="position:sticky;top:0;background:#edf3fb"><tr><th>등록일시 (한국시간)</th><th>구분</th><th>기준일</th><th>원료코드</th><th>원료명</th><th>LOT</th><th>등록량(kg)</th></tr></thead>
+<tbody id="openingBody"></tbody></table></div></dialog>
 <script src="mes-ledger-storage.js"></script>
 <script>
 firebase.initializeApp({
@@ -1529,78 +1522,6 @@ async function scReset(){
  }catch(e){console.error(e);alert('초기화를 완료하지 못했습니다. 서버 상태를 다시 확인해주세요.\n'+e.message);}
  finally{scLock(false);}
 }
-const usageEl=id=>document.getElementById('use'+id);
-let usageRows=[],usageKind='',usageToken='';
-function usageLots(rows,ing,day){
- const lots=new Map();
- for(const r of rows){
-  if(!r.lot||!((r.code&&r.code===ing.code)||(!r.code&&r.name===ing.name)))continue;
-  const d=scDate(r.date),incoming=['init','in'].includes(r.type);
-  if(!incoming&&!['out','return','dispose'].includes(r.type))continue;
-  const a=lots.get(r.lot)||{lot:r.lot,events:[],first:'',bad:false};
-  lots.set(r.lot,a);
-  if(!d||!Number.isFinite(+r.qty)||+r.qty<0)a.bad=true;
-  if(incoming){
-   if(!a.first||d<a.first)a.first=d;
-   const exp=r.exp||(!r.mfg&&r.dateType!=='mfg'&&r.lot.split('-').length===3?r.lot.split('-')[2]:'');
-   if(exp&&!String(exp).endsWith('*')&&(!scDate(exp)||scDate(exp)<day))a.bad=true;
-  }
-  a.events.push([d,Math.round(+r.qty*1000)*(incoming?1:-1)]);
- }
- return [...lots.values()].map(a=>{
-  let bal=0,min=Infinity;
-  for(const [d,q] of a.events.sort((x,y)=>x[0].localeCompare(y[0]))){
-   if(d>day)min=Math.min(min,bal);bal+=q;
-  }
-  return {...a,grams:Math.min(min,bal)};
- }).filter(a=>!a.bad&&a.first&&a.first<=day&&a.grams>0).sort((a,b)=>a.first.localeCompare(b.first));
-}
-function usageIngredient(){return INGREDIENT_DB.find(i=>usageEl('Item').value===i.code+' - '+i.name.replace(/\s+/g,' ')||usageEl('Item').value===i.code);}
-function usageRefresh(){
- const ing=usageIngredient(),day=usageEl('Day').value;
- const select=usageEl('Lot');select.replaceChildren();
- if(ing&&day)for(const a of usageLots(usageRows,ing,day))select.add(new Option(a.lot+' · 사용 가능 '+a.grams/1000+' kg',a.lot));
- if(!select.length)select.add(new Option(ing?'사용 가능한 LOT 없음':'원료를 선택하세요',''));
- usageEl('History').innerHTML=usageRows.filter(r=>r.usageKind===usageKind&&r.date===day).map(r=>'<p>'+[r.name,r.lot,r.qty+' kg',r.note].map(scEsc).join(' · ')+'</p>').join('')||'사용 내역 없음';
-}
-async function usageOpen(kind){
- if(scBusy||!scAllowed())return;
- scLock(true);
- try{
-  usageRows=scLedger(await scRead());usageKind=kind;usageToken=crypto.randomUUID();
-  usageEl('Title').textContent=kind;usageEl('Day').value=scToday();usageEl('Day').max=scToday();
-  for(const k of ['Item','Qty','Note'])usageEl(k).value='';
-  usageEl('List').replaceChildren(...INGREDIENT_DB.map(i=>new Option(i.code+' - '+i.name.replace(/\s+/g,' '))));
-  usageRefresh();usageEl('Dialog').showModal();
- }catch(e){alert(e.message);}finally{scLock(false);}
-}
-async function usageSave(){
- if(scBusy||!scAllowed())return;
- const ing=usageIngredient(),date=usageEl('Day').value,lot=usageEl('Lot').value,qty=Number(usageEl('Qty').value),note=usageEl('Note').value.trim();
- if(!ing||!lot||!scDate(date)||date>scToday()||!Number.isSafeInteger(Math.round(qty*1000))||qty<=0||Number(qty.toFixed(3))!==qty)return alert('날짜, 원료, LOT와 사용량(0.001kg 단위)을 확인하세요.');
- if(!confirm([usageKind,date,ing.name,lot,qty+' kg 차감할까요?'].join('\n')))return;
- scLock(true);usageEl('Fields').disabled=true;
- try{
-  const docs=await scRead(),rows=scLedger(docs),stock=scArray(scData(docs,'ingStock'),'원료재고');
-  if(rows.some(r=>r.processId===usageToken))throw Error('이미 반영된 사용 건입니다. 창을 다시 열어주세요.');
-  const a=usageLots(rows,ing,date).find(x=>x.lot===lot),grams=Math.round(qty*1000);
-  if(!a||a.grams<grams)throw Error('사용 가능한 재고가 부족하거나 LOT 날짜가 맞지 않습니다.');
-  let left=grams;
-  for(const s of stock.filter(s=>s.lot===lot&&(s.code?s.code===ing.code:s.name===ing.name))){
-   const g=Math.round(Number(s.qty)*1000);if(!Number.isFinite(g)||g<=0)continue;
-   const take=Math.min(g,left);s.qty=(g-take)/1000;left-=take;if(!left)break;
-  }
-  if(left)throw Error('서버 원료재고가 부족합니다. 재고를 확인하세요.');
-  rows.push({type:'out',date,name:ing.name,code:ing.code,lot,qty,note,usageKind,batchLot:usageKind,processId:usageToken,syncId:usageToken});
-  const writes=[];await MESLedgerStore.stage({set:(ref,data)=>writes.push({id:ref.id,data})},window._db,rows);
-  writes.push({id:'ingStock',data:{data:JSON.stringify(stock),updatedAt:new Date().toISOString()}});
-  await scCommit(docs,writes);
-  usageRows=ledgerRecords=rows;ingStock=stock;usageToken=crypto.randomUUID();
-  usageEl('Qty').value=usageEl('Note').value='';
-  try{localStorage.removeItem('ledgerRecords');localStorage.removeItem('currentIngStock');usageRefresh();renderLedger();}catch{alert('차감 완료. 화면을 새로고침하세요.');return;}
-  alert('저장 및 차감 완료');
- }catch(e){alert(e.message);}finally{usageEl('Fields').disabled=false;scLock(false);}
-}
 async function scOpenStock(){
  if(scBusy||!scAllowed())return;
  try{
@@ -1689,13 +1610,35 @@ function scRenderRows(){
  document.getElementById('scTotal').textContent=scRows.length+'개 LOT / 합계 '+scRows.reduce((n,r)=>n+Number(r.qty),0).toFixed(3)+'kg (저장 전)';
 }
 function scRemove(i){if(!scBusy){scRows.splice(i,1);scRenderRows();}}
+function openingEntries(rows){
+ return rows.filter(r=>r.type==='init').flatMap(r=>{
+  const entries=r.openingHistory||[];
+  const remaining=Math.round(Number(r.qty)*1000)-entries.reduce((s,e)=>s+Math.round(e.qty*1000),0);
+  const list=entries.map(e=>({...e,name:r.name,code:r.code,lot:r.lot}));
+  if(remaining>0)list.push({name:r.name,code:r.code,lot:r.lot,date:r.date,qty:remaining/1000,at:'',kind:'기존 합산분'});
+  return list;
+ }).sort((a,b)=>b.at.localeCompare(a.at));
+}
+function openingTime(at){
+ if(!at)return '시각 미기록';
+ const d=new Date(new Date(at).getTime()+9*3600000);
+ return d.toISOString().slice(0,19).replace(/-/g,'.').replace('T',' ');
+}
+function showOpeningHistory(){
+ const box=document.getElementById('openingDialog'),body=document.getElementById('openingBody');
+ const data=openingEntries(ledgerRecords);
+ body.innerHTML=data.map(e=>'<tr>'+[openingTime(e.at),e.kind,e.date,e.code,e.name,e.lot,Number(e.qty).toFixed(3)].map(v=>'<td style="padding:9px;border-bottom:1px solid #dde4ed;white-space:nowrap">'+scEsc(v)+'</td>').join('')+'</tr>').join('')||'<tr><td colspan="7">기초재고 등록 내역이 없습니다.</td></tr>';
+ box.showModal();
+}
 function scAppendOpening(existing,stockBefore,additions){
  const rows=existing.map(r=>({...r})),stock=stockBefore.map(r=>({...r}));
  const same=(a,b)=>a.lot===b.lot&&(a.code?a.code===b.code:String(a.name||'').replace(/\s+/g,'')===String(b.name||'').replace(/\s+/g,''));
  const sum=(a,b)=>{const value=(Math.round(Number(a)*1000)+Math.round(Number(b)*1000))/1000;if(!Number.isFinite(value))throw Error('기존 재고 수량을 확인해주세요.');return value;};
  for(const add of additions){
   const prev=rows.find(r=>r.type==='init'&&same(r,add));
-  if(prev)prev.qty=sum(prev.qty,add.qty);else rows.push({...add});
+  const entry={at:new Date().toISOString(),date:add.date,qty:add.qty,kind:prev?'추가':'최초'};
+  if(prev){prev.qty=sum(prev.qty,add.qty);prev.openingHistory=[...(prev.openingHistory||[]),entry];}
+  else rows.push({...add,openingHistory:[entry]});
   const item=stock.find(r=>same(r,add));
   if(item)item.qty=sum(item.qty,add.qty);
   else stock.push({name:add.name.replace(/\n/g,' '),code:add.code,lot:add.lot,qty:add.qty,expiry:add.exp||'',mfg:add.mfg||'',dateType:add.dateType||'exp'});
